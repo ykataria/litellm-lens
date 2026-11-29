@@ -1,0 +1,14 @@
+# Runs litellm-lens-refresh.service every hour. Persistent=true catches up on a run
+# missed while the machine was off. Change OnCalendar for another interval, e.g.
+# OnCalendar=*-*-* 00/2:00:00 for every 2 hours.
+
+[Unit]
+Description=Refresh the LiteLLM spend dashboard every hour
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=litellm-lens-refresh.service
+
+[Install]
+WantedBy=timers.target

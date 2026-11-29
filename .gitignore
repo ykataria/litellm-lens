@@ -1,0 +1,29 @@
+# Secrets and local state
+.env
+.env.*
+!.env.example
+*.pgpass
+.artifact-url
+
+# Generated dashboards and data (they contain your real spend data)
+out/
+logs/
+site/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+.mypy_cache/
+.coverage
+htmlcov/

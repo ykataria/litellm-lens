@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent: refreshes the dashboard every hour (scripts/refresh.sh).
+
+  Install:
+    1. Replace /ABSOLUTE/PATH/TO/litellm-lens and USERNAME below
+       (launchd does not expand ~ or $HOME).
+    2. mkdir -p /ABSOLUTE/PATH/TO/litellm-lens/logs
+       (launchd will not start the job if the log folder is missing).
+    3. cp io.github.ykataria.litellm-lens.refresh.plist ~/Library/LaunchAgents/
+    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.ykataria.litellm-lens.refresh.plist
+    5. Run it now:  launchctl kickstart -k gui/$(id -u)/io.github.ykataria.litellm-lens.refresh
+       Status:      launchctl print gui/$(id -u)/io.github.ykataria.litellm-lens.refresh
+       Log:         logs/refresh.log (written by the script; logs/launchd.*.log hold anything else)
+
+  Change the interval: edit StartInterval (seconds), then bootout and bootstrap again.
+
+  To copy the site to a web server folder, uncomment LITELLM_LENS_SITE_DIR under
+  EnvironmentVariables below. Set it here: scripts/refresh.sh reads its own variables
+  from the environment, not from .env.
+
+  Publishing to a claude.ai artifact runs inside Claude, not from launchd:
+  see docs/refresh-and-scheduling.md.
+
+  Uninstall:
+    launchctl bootout gui/$(id -u)/io.github.ykataria.litellm-lens.refresh
+    rm ~/Library/LaunchAgents/io.github.ykataria.litellm-lens.refresh.plist
+
+  If the repo is under ~/Documents, ~/Desktop or ~/Downloads, macOS privacy controls may
+  block the job; keep it elsewhere or give /bin/bash Full Disk Access.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.ykataria.litellm-lens.refresh</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/ABSOLUTE/PATH/TO/litellm-lens/scripts/refresh.sh</string>
+  </array>
+
+  <key>StartInterval</key>
+  <integer>3600</integer>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/ABSOLUTE/PATH/TO/litellm-lens/logs/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/ABSOLUTE/PATH/TO/litellm-lens/logs/launchd.err.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/Users/USERNAME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <!--
+    <key>LITELLM_LENS_SITE_DIR</key>
+    <string>/ABSOLUTE/PATH/TO/web/folder</string>
+    -->
+  </dict>
+</dict>
+</plist>

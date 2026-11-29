@@ -1,0 +1,46 @@
+# The MCP server over HTTP, on 127.0.0.1:8000.
+#
+# WARNING: the server has no authentication of its own. Anyone who can reach the port
+# can read your spend data. Keep it on 127.0.0.1 and put it behind a reverse proxy that
+# authenticates every request (see docs/deployment.md).
+#
+# Behind a reverse proxy that passes the public host name, add e.g.
+#   LITELLM_LENS_ALLOWED_HOSTS=mcp.example.com,mcp.example.com:*
+# to /etc/litellm-lens.env, or requests get "421 Invalid Host header".
+#
+# Install (replace /ABSOLUTE/PATH/TO/litellm-lens; create the litellm-lens
+# user and /etc/litellm-lens.env as in litellm-lens-refresh.service):
+#   sudo cp litellm-lens-mcp.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now litellm-lens-mcp.service
+#   journalctl -u litellm-lens-mcp.service -f
+
+[Unit]
+Description=LiteLLM spend MCP server (HTTP)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=litellm-lens
+Group=litellm-lens
+WorkingDirectory=/ABSOLUTE/PATH/TO/litellm-lens
+# Settings from a root-owned 600 file that systemd reads as root; no .env is loaded.
+EnvironmentFile=/etc/litellm-lens.env
+Environment=LITELLM_LENS_ENV_FILE=/dev/null
+ExecStart=/ABSOLUTE/PATH/TO/litellm-lens/.venv/bin/litellm-lens serve --transport http --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+
+# Hardening (the server only reads the database; it writes nothing to disk).
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

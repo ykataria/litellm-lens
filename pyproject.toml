@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "litellm-lens"
+version = "0.1.0"
+description = "Read-only MCP server and self-contained dashboard for LiteLLM proxy spend: cost, tokens and prompt caching by user, team, key and model."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "ykataria" }]
+requires-python = ">=3.10"
+keywords = ["litellm", "mcp", "llm", "cost", "finops", "dashboard", "postgres", "claude"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Database",
+  "Topic :: System :: Monitoring",
+]
+dependencies = [
+  "mcp>=2.3,<3",
+  "psycopg[binary]>=3.2,<4",
+  "python-dotenv>=1.0,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+litellm-lens = "litellm_lens.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/litellm_lens"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "integration: needs PostgreSQL (set LITELLM_LENS_TEST_DATABASE_URL to a throwaway database)",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]

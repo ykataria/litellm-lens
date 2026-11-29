@@ -1,0 +1,50 @@
+# One dashboard refresh (scripts/refresh.sh). Started every hour by litellm-lens-refresh.timer.
+#
+# Keep the repository where the litellm-lens user can enter and read it, e.g.
+# /opt/litellm-lens (not a home directory).
+#
+# Install (replace /ABSOLUTE/PATH/TO/litellm-lens first):
+#   sudo useradd --system --home-dir /ABSOLUTE/PATH/TO/litellm-lens --shell /usr/sbin/nologin litellm-lens
+#   sudo mkdir -p /ABSOLUTE/PATH/TO/litellm-lens/out /ABSOLUTE/PATH/TO/litellm-lens/logs
+#   sudo chown -R litellm-lens: /ABSOLUTE/PATH/TO/litellm-lens/out /ABSOLUTE/PATH/TO/litellm-lens/logs
+#   sudo install -m 600 -o root -g root /dev/null /etc/litellm-lens.env
+#   sudoedit /etc/litellm-lens.env    # the PG* lines from .env.example, with PGPASSWORD
+#   sudo cp litellm-lens-refresh.service litellm-lens-refresh.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now litellm-lens-refresh.timer
+#   sudo systemctl start litellm-lens-refresh.service    # run once now
+#   journalctl -u litellm-lens-refresh.service           # or logs/refresh.log
+#
+# Settings: /etc/litellm-lens.env, owned by root, mode 600. systemd reads it as root
+# and passes the values in as environment variables. LITELLM_LENS_ENV_FILE=/dev/null
+# stops the CLI from loading the repo's .env, which stays private to its owner.
+
+[Unit]
+Description=Refresh the LiteLLM spend dashboard
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=litellm-lens
+Group=litellm-lens
+WorkingDirectory=/ABSOLUTE/PATH/TO/litellm-lens
+EnvironmentFile=/etc/litellm-lens.env
+Environment=LITELLM_LENS_ENV_FILE=/dev/null
+# Optional: copy the site to a web server folder. The user must be able to write to
+# that folder (not its parent). Set it here or in /etc/litellm-lens.env, not in
+# .env: refresh.sh reads its variables from its own environment.
+#Environment=LITELLM_LENS_SITE_DIR=/var/www/spend
+ExecStart=/bin/bash /ABSOLUTE/PATH/TO/litellm-lens/scripts/refresh.sh
+
+# Hardening. ProtectSystem=full makes /usr, /boot and /etc read-only but leaves the
+# repo's out/ and logs/ writable. For ProtectSystem=strict, also add
+# ReadWritePaths= for out/, logs/ and any LITELLM_LENS_SITE_DIR.
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "litellm-lens": {
+      "command": ".venv/bin/litellm-lens",
+      "args": ["serve"]
+    }
+  }
+}

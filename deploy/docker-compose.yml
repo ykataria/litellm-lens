@@ -1,0 +1,51 @@
+# Run from the repo root:  docker compose -f deploy/docker-compose.yml up -d --build
+#
+#   mcp      the MCP server over HTTP, on 127.0.0.1:8000 of the host only. It has no
+#            authentication: put an authenticating reverse proxy in front before
+#            exposing it anywhere else (see docs/deployment.md). It accepts only
+#            localhost Host headers unless LITELLM_LENS_ALLOWED_HOSTS is set in .env.
+#   refresh  rebuilds out/site (index.html + data.json) every REFRESH_SECONDS
+#            (default 3600) into the named volume "spend-out".
+#
+# Both get their settings from the repo's .env, passed in as environment variables.
+# Copy the site out (out/ is git-ignored; the site holds real spend data):
+#   mkdir -p out/site
+#   docker compose -f deploy/docker-compose.yml cp refresh:/app/out/site/. out/site/
+# For a host folder instead of the volume, mount e.g. ../out:/app/out and make it
+# writable by uid 10001 (on Linux: sudo chown -R 10001 out), or set `user:` to your
+# uid and gid, e.g. user: "1000:1000".
+
+x-image: &image
+  build:
+    context: ..
+    dockerfile: Dockerfile
+  image: litellm-lens:latest
+  env_file: ../.env
+
+services:
+  mcp:
+    <<: *image
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+  refresh:
+    <<: *image
+    entrypoint: ["sh", "-c"]
+    # $$ keeps the variable for the container's shell instead of compose.
+    command:
+      - |
+        while true; do
+          litellm-lens export --site /app/out/site || echo "refresh failed" >&2
+          sleep "$$REFRESH_SECONDS"
+        done
+    environment:
+      REFRESH_SECONDS: "${REFRESH_SECONDS:-3600}"
+    volumes:
+      - spend-out:/app/out
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+volumes:
+  spend-out:

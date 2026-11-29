@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent (experimental): publishes fresh data to the claude.ai artifact every
+  hour by opening a Claude Code session in Terminal (scripts/claude-refresh.sh).
+  See docs/refresh-and-scheduling.md, "Publishing on a schedule".
+
+  Before installing:
+    - Create the artifact and its .artifact-url file (docs/deployment.md).
+    - Run scripts/claude-refresh.sh once by hand and accept Claude's folder-trust prompt
+      in the Terminal window it opens.
+
+  Install:
+    1. Replace /ABSOLUTE/PATH/TO/litellm-lens and USERNAME below
+       (launchd does not expand ~ or $HOME).
+    2. mkdir -p /ABSOLUTE/PATH/TO/litellm-lens/logs
+    3. cp io.github.ykataria.litellm-lens.claude-refresh.plist ~/Library/LaunchAgents/
+    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.ykataria.litellm-lens.claude-refresh.plist
+       Run it now:  launchctl kickstart -k gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh
+       Log:         logs/claude-refresh.log
+
+  Uninstall:
+    launchctl bootout gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh
+    rm ~/Library/LaunchAgents/io.github.ykataria.litellm-lens.claude-refresh.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.github.ykataria.litellm-lens.claude-refresh</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/ABSOLUTE/PATH/TO/litellm-lens/scripts/claude-refresh.sh</string>
+  </array>
+
+  <key>StartInterval</key>
+  <integer>3600</integer>
+
+  <key>StandardOutPath</key>
+  <string>/ABSOLUTE/PATH/TO/litellm-lens/logs/launchd.claude.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/ABSOLUTE/PATH/TO/litellm-lens/logs/launchd.claude.err.log</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/opt/homebrew/bin:/Users/USERNAME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>LITELLM_LENS_CLAUDE_MODEL</key>
+    <string>haiku</string>
+    <!-- The Claude config folder of the account that owns the artifact, if not ~/.claude:
+    <key>LITELLM_LENS_CLAUDE_CONFIG_DIR</key>
+    <string>/Users/USERNAME/.claude</string>
+    -->
+  </dict>
+</dict>
+</plist>

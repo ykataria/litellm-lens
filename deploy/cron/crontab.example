@@ -1,0 +1,21 @@
+# Refresh the LiteLLM spend dashboard with cron. Install with `crontab -e` and paste
+# the lines you want, after replacing /ABSOLUTE/PATH/TO/litellm-lens.
+#
+# The script writes its own log (logs/refresh.log, rotated at 1 MB) and finds .env in the
+# repo root, so cron needs no database variables. cron.log only catches anything that
+# happens before the script's logging starts. Create the folder once first, or cron
+# cannot open the redirect and the job never runs:
+#   mkdir -p /ABSOLUTE/PATH/TO/litellm-lens/logs
+#
+# On macOS, prefer launchd (deploy/launchd/). If you do use cron there, it may need
+# Full Disk Access (System Settings > Privacy & Security) for folders such as
+# ~/Documents or ~/Desktop.
+
+# cron's PATH is minimal.
+PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+
+# Every hour, on the hour:
+0 * * * * /bin/bash /ABSOLUTE/PATH/TO/litellm-lens/scripts/refresh.sh >> /ABSOLUTE/PATH/TO/litellm-lens/logs/cron.log 2>&1
+
+# Or every 2 hours, also copying to a web server folder:
+# 0 */2 * * * LITELLM_LENS_SITE_DIR=/var/www/spend /bin/bash /ABSOLUTE/PATH/TO/litellm-lens/scripts/refresh.sh >> /ABSOLUTE/PATH/TO/litellm-lens/logs/cron.log 2>&1
