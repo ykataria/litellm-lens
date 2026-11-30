@@ -63,6 +63,8 @@ session="out/claude-refresh.command"
   printf 'cd %q || exit 1\n' "$repo"
   [[ -n "${LITELLM_LENS_CLAUDE_CONFIG_DIR:-}" ]] &&
     printf 'export CLAUDE_CONFIG_DIR=%q\n' "$LITELLM_LENS_CLAUDE_CONFIG_DIR"
+  # The $(...) is meant to run later, inside the session script.
+  # shellcheck disable=SC2016
   printf 'log() { printf "%%s %%s\\n" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$*" >>%q; }\n' "$log"
   printf 'rm -f %q %q\n' "$done_ok" "$done_err"
   printf 'log "session %s started"\n' "$name"
