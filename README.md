@@ -124,6 +124,16 @@ The repository's [`.mcp.json`](.mcp.json) registers the server. It expects the v
 
 Start `claude` in the repository folder and approve the `litellm-lens` project server. Run `/mcp` to check it is connected, then ask things like "What did we spend on Claude last month, by team?" or "Which models are missing a price?".
 
+`claude mcp list` may still show the server as "Pending approval" after you approve it in a session; `/mcp` inside Claude shows the real status.
+
+To use it from any folder, add it at user scope with absolute paths (the server reads `.env` from the working folder, so point it at the file):
+
+```bash
+claude mcp add -s user litellm-lens \
+  -e LITELLM_LENS_ENV_FILE=/ABSOLUTE/PATH/TO/litellm-lens/.env \
+  -- /ABSOLUTE/PATH/TO/litellm-lens/.venv/bin/litellm-lens serve
+```
+
 The tools, their arguments and their output: [MCP tools](docs/mcp-tools.md).
 
 ## Choose how to run it
@@ -147,6 +157,8 @@ scripts/claude-refresh.sh
 tail -1 logs/claude-refresh.log   # ... published (litellm-lens-refresh-...)
 ```
 
+If the artifact belongs to another Claude profile than your default, name its config folder: `LITELLM_LENS_CLAUDE_CONFIG_DIR=~/.claude-other scripts/claude-refresh.sh`.
+
 Then install the hourly job from the repository root. Set `CLAUDE_DIR` to the Claude config folder of the account that owns the artifact (`~/.claude` unless you use another profile):
 
 ```bash
@@ -161,10 +173,13 @@ launchctl bootstrap gui/$(id -u) "$dst"
 
 | To | Run |
 |---|---|
+| Check it is scheduled | `launchctl print gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh \| grep -E 'state\|run interval\|runs\|last exit'` (`runs` counts scheduled runs since it was loaded) |
 | Run it now | `launchctl kickstart -k gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh` |
 | Change how often (seconds; 1800 = 30 min) | `/usr/libexec/PlistBuddy -c "Set :StartInterval 1800" "$dst"`, then `launchctl bootout gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh` and the `bootstrap` line again |
 | Stop and remove it | `launchctl bootout gui/$(id -u)/io.github.ykataria.litellm-lens.claude-refresh && rm "$dst"` |
 | See results | `tail logs/claude-refresh.log` |
+
+The job keeps running after you close the terminal you installed it from, and after a restart: launchd starts it, not your shell. It needs you logged in and the Mac awake; a run missed while the Mac sleeps runs once when it wakes.
 
 ## Configuration
 
