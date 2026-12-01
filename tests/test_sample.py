@@ -5,7 +5,7 @@ import re
 from datetime import datetime, timezone
 
 import pytest
-from contract import METRICS, MONTHS, assert_contract
+from contract import METRICS, assert_contract
 
 from litellm_lens.config import Settings
 from litellm_lens.export import NO_TEAM_ROW, to_json
@@ -15,6 +15,13 @@ from litellm_lens.sample import MODELS, USERS, build_sample
 # Late in the month, so the occasional unpriced-model request has had time to show up.
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 UNPRICED = [m for m, (_, prices, _) in MODELS.items() if not any(prices)]
+# Months, the whole history, and one day: any range the page can pick must add up.
+RANGES = [
+    ("2026-11-01", "2026-12-01"),
+    ("2026-10-01", "2026-11-01"),
+    ("2026-08-01", "2026-11-21"),
+    ("2026-10-14", "2026-10-15"),
+]
 
 
 @pytest.fixture(scope="module")
@@ -22,8 +29,21 @@ def data():
     return build_sample(Settings(), now=NOW)
 
 
+def within(rows, rng):
+    return [r for r in rows if rng[0] <= r["day"] < rng[1]]
+
+
 def totals(rows):
     return {m: sum(r[m] for r in rows) for m in METRICS}
+
+
+def by_key(rows):
+    out = {}
+    for r in rows:
+        acc = out.setdefault(r["key"], dict.fromkeys(METRICS, 0))
+        for m in METRICS:
+            acc[m] += r[m]
+    return out
 
 
 def test_contract(data):
@@ -31,6 +51,15 @@ def test_contract(data):
     assert data["meta"]["sample"] is True
     assert data["generated_at"] == "2026-11-20T12:00:00Z"
     assert data["periods"]["this_month"] == {"start": "2026-11-01", "end": "2026-12-01"}
+    assert data["periods"]["history"] == {"start": "2026-08-01", "end": "2026-11-21"}
+    assert min(r["day"] for r in data["daily"]["model"]) == "2026-08-01"
+    assert max(r["day"] for r in data["daily"]["model"]) == "2026-11-20"
+
+
+def test_history_follows_the_setting():
+    data = build_sample(Settings(history_months=1), now=NOW)
+    assert data["periods"]["history"] == {"start": "2026-10-01", "end": "2026-11-21"}
+    assert min(r["day"] for r in data["daily"]["user"]) == "2026-10-01"
 
 
 def test_deterministic(data):
@@ -42,9 +71,9 @@ def test_json_round_trip(data):
     assert json.loads(to_json(data)) == data
 
 
-@pytest.mark.parametrize("month", MONTHS)
-def test_groups_agree(data, month):
-    by_group = {g: totals(data["summary"][month][g]) for g in GROUP_BY}
+@pytest.mark.parametrize("rng", RANGES)
+def test_groups_agree(data, rng):
+    by_group = {g: totals(within(data["daily"][g], rng)) for g in GROUP_BY}
     reference = by_group["model"]
     assert reference["requests"] > 0
     for group, t in by_group.items():
@@ -53,41 +82,38 @@ def test_groups_agree(data, month):
         assert t["input_tokens"] == reference["input_tokens"], group
 
 
-@pytest.mark.parametrize("month", MONTHS)
-def test_daily_rows_add_up_to_the_month(data, month):
-    period = data["periods"][month]
-    days = [r for r in data["daily"] if period["start"] <= r["day"] < period["end"]]
-    month_total = totals(data["summary"][month]["model"])
-    assert totals(days)["requests"] == month_total["requests"]
-    assert totals(days)["usd"] == pytest.approx(month_total["usd"], abs=1e-3)
+def test_one_row_per_day_and_key(data):
+    for rows in [*data["daily"].values(), data["premium_daily_by_user"]]:
+        slots = [(r["day"], r["key"]) for r in rows]
+        assert len(slots) == len(set(slots))
 
 
-@pytest.mark.parametrize("month", MONTHS)
-def test_premium_by_user_is_premium_only_and_within_user_totals(data, month):
+@pytest.mark.parametrize("rng", RANGES[:3])
+def test_premium_is_premium_only_and_within_user_totals(data, rng):
     premium = re.compile(Settings().premium.pattern, re.IGNORECASE)
-    models = data["summary"][month]["model"]
+    models = within(data["daily"]["model"], rng)
     premium_total = totals([r for r in models if premium.search(r["key"])])
-    assert totals(data["premium_by_user"][month])["requests"] == premium_total["requests"]
+    assert totals(within(data["premium_daily_by_user"], rng))["requests"] == premium_total["requests"]
 
-    users = {r["key"]: r for r in data["summary"][month]["user"]}
-    for r in data["premium_by_user"][month]:
-        assert r["usd"] <= users[r["key"]]["usd"] + 1e-6
-        assert r["requests"] <= users[r["key"]]["requests"]
+    users = by_key(within(data["daily"]["user"], rng))
+    for key, r in by_key(within(data["premium_daily_by_user"], rng)).items():
+        assert r["usd"] <= users[key]["usd"] + 1e-6
+        assert r["requests"] <= users[key]["requests"]
 
 
-def test_unpriced_model_is_reported(data):
+def test_unpriced_model_shows_tokens_at_no_cost(data):
     assert UNPRICED
-    reported = {z["model"] for z in data["zero_cost_models"]["this_month"]}
-    assert set(UNPRICED) <= reported
-    for z in data["zero_cost_models"]["this_month"]:
-        assert z["tokens"] > 0 and z["requests"] > 0
+    models = by_key(within(data["daily"]["model"], RANGES[0]))
+    for m in UNPRICED:
+        assert models[m]["usd"] == 0
+        assert models[m]["input_tokens"] + models[m]["output_tokens"] > 0 and models[m]["requests"] > 0
 
 
 def test_some_user_has_poor_premium_caching(data):
     """The dashboard flags users under 50% cache-read share on premium models."""
     shares = {
-        r["key"]: r["cache_read_tokens"] / r["input_tokens"]
-        for r in data["premium_by_user"]["this_month"]
+        k: r["cache_read_tokens"] / r["input_tokens"]
+        for k, r in by_key(within(data["premium_daily_by_user"], RANGES[0])).items()
         if r["input_tokens"]
     }
     assert min(shares.values()) < 0.5
@@ -95,19 +121,18 @@ def test_some_user_has_poor_premium_caching(data):
 
 
 def test_names_are_invented(data):
-    emails = {r["key"] for r in data["summary"]["this_month"]["user"] if "@" in r["key"]}
+    emails = {r["key"] for r in data["daily"]["user"] if "@" in r["key"]}
     assert emails
     assert all(e.endswith("@example.com") for e in emails)
 
 
-@pytest.mark.parametrize("month", MONTHS)
-def test_users_without_a_team_show_as_no_team(data, month):
+@pytest.mark.parametrize("rng", RANGES)
+def test_users_without_a_team_show_as_no_team(data, rng):
     """Like LiteLLM, the sample writes no team row for them; "(no team)" closes the gap."""
     teamless = {u for u, (team, *_) in USERS.items() if team is None}
     assert teamless
-    teams = {r["key"]: r for r in data["summary"][month]["team"]}
+    teams, users = by_key(within(data["daily"]["team"], rng)), by_key(within(data["daily"]["user"], rng))
     assert teams[NO_TEAM_ROW]["usd"] > 0 and teams[NO_TEAM_ROW]["requests"] > 0
-    users = {r["key"]: r for r in data["summary"][month]["user"]}
-    assert teams[NO_TEAM_ROW]["requests"] == sum(users[u]["requests"] for u in teamless)
+    assert teams[NO_TEAM_ROW]["requests"] == sum(users[u]["requests"] for u in teamless if u in users)
     assert totals(teams.values())["requests"] == totals(users.values())["requests"]
     assert totals(teams.values())["usd"] == pytest.approx(totals(users.values())["usd"], abs=1e-4)

@@ -33,7 +33,12 @@ def test_periods_for_january():
     p = export.periods_for(date(2026, 1, 10))
     assert p["this_month"] == (date(2026, 1, 1), date(2026, 2, 1))
     assert p["last_month"] == (date(2025, 12, 1), date(2026, 1, 1))
-    assert p["daily"] == (date(2025, 12, 1), date(2026, 1, 11))
+    assert p["history"] == (date(2025, 10, 1), date(2026, 1, 11))
+
+
+@pytest.mark.parametrize(("months", "start"), [(1, date(2026, 10, 1)), (6, date(2026, 5, 1)), (24, date(2024, 11, 1))])
+def test_periods_for_history_months(months, start):
+    assert export.periods_for(date(2026, 11, 20), months)["history"] == (start, date(2026, 11, 21))
 
 
 def test_periods_for_december():
@@ -45,7 +50,7 @@ def test_periods_for_december():
 def test_periods_for_last_day_of_month():
     p = export.periods_for(date(2026, 2, 28))
     assert p["this_month"] == (date(2026, 2, 1), date(2026, 3, 1))
-    assert p["daily"] == (date(2026, 1, 1), date(2026, 3, 1))
+    assert p["history"] == (date(2025, 11, 1), date(2026, 3, 1))
 
 
 def row(key, usd=0.0, inp=0, out=0, requests=0):
@@ -90,6 +95,24 @@ def test_tidy_drops_failed_daily_rows():
         {"day": "2026-11-01", "model": "bad", "usd": 0.0, "input_tokens": 0, "output_tokens": 0, "requests": 7},
     ]
     assert [r["model"] for r in export.tidy(daily)] == ["m"]
+
+
+def test_tidy_folds_failed_rows_per_day():
+    rows = [
+        {"day": "2026-11-01", **row("a", usd=1.0, inp=1, requests=1)},
+        {"day": "2026-11-01", **row("bad", requests=2)},
+        {"day": "2026-11-02", **row("b", usd=2.0, inp=1, requests=1)},
+        {"day": "2026-11-02", **row("bad", requests=3)},
+        {"day": "2026-11-02", **row("worse", requests=4)},
+    ]
+    out = export.tidy(rows)
+    assert [(r["day"], r["key"], r["requests"]) for r in out] == [
+        ("2026-11-01", "a", 1),
+        ("2026-11-01", export.NO_TOKENS_ROW, 2),
+        ("2026-11-02", "b", 1),
+        ("2026-11-02", export.NO_TOKENS_ROW, 7),
+    ]
+    assert set(out[1]) == set(rows[0])
 
 
 def test_tidy_empty():
@@ -200,29 +223,24 @@ def fake_snapshot(monkeypatch):
     return snap
 
 
+def day_row(day, key, **kw):
+    return {"day": day, **row(key, **kw)}
+
+
 @pytest.fixture
 def fake_queries(monkeypatch, fake_snapshot):
-    """Replace the three queries; record the arguments of each call."""
+    """Replace the per-day query; record the arguments of each call."""
     seen = []
 
-    def summary(settings, start, end, group_by="user", model_pattern=None, conn=None):
+    def by_day(settings, start, end, group_by="user", model_pattern=None, conn=None):
         assert conn is fake_snapshot.conn
-        seen.append(("summary", start, end, group_by, model_pattern))
-        return [row(f" {group_by}-1 ", usd=1.0000004, inp=10, requests=1), row("failed", requests=2)]
+        seen.append((start, end, group_by, model_pattern))
+        return [
+            day_row(start, f" {group_by}-1 ", usd=1.0000004, inp=10, requests=1),
+            day_row(start, "failed", requests=2),
+        ]
 
-    def daily(settings, start, end, model_pattern=None, conn=None):
-        assert conn is fake_snapshot.conn
-        seen.append(("daily", start, end))
-        return [{"day": start, "model": "m", **row("x", usd=1.0, inp=1, requests=1)}]
-
-    def zero(settings, start, end, conn=None):
-        assert conn is fake_snapshot.conn
-        seen.append(("zero", start, end))
-        return [{"model": "free", "provider": "p", "requests": 1, "tokens": 9}]
-
-    monkeypatch.setattr(queries, "spend_summary", summary)
-    monkeypatch.setattr(queries, "daily_spend", daily)
-    monkeypatch.setattr(queries, "zero_cost_models", zero)
+    monkeypatch.setattr(queries, "spend_by_day", by_day)
     return seen
 
 
@@ -233,20 +251,24 @@ def test_build_data(fake_queries):
     assert data["periods"] == {
         "this_month": {"start": "2026-11-01", "end": "2026-12-01"},
         "last_month": {"start": "2026-10-01", "end": "2026-11-01"},
-        "daily": {"start": "2026-10-01", "end": "2026-11-21"},
+        "history": {"start": "2026-08-01", "end": "2026-11-21"},
     }
-    users = data["summary"]["this_month"]["user"]
-    assert users[0]["key"] == "user-1" and users[0]["usd"] == 1.0
-    assert users[-1] == {**row(export.NO_TOKENS_ROW), "requests": 2}
-    assert data["zero_cost_models"]["last_month"][0]["model"] == "free"
+    assert data["meta"]["history_months"] == 3
+    users = data["daily"]["user"]
+    assert users[0] == {"day": "2026-08-01", **row("user-1", usd=1.0, inp=10, requests=1)}
+    assert users[-1] == {"day": "2026-08-01", **row(export.NO_TOKENS_ROW), "requests": 2}
+    assert data["premium_daily_by_user"][0]["key"] == "user-1"
+    assert set(fake_queries) == {
+        *[("2026-08-01", "2026-11-21", g, None) for g in queries.GROUP_BY],
+        ("2026-08-01", "2026-11-21", "user", "claude"),
+    }
+    assert len(fake_queries) == len(queries.GROUP_BY) + 1
 
-    premium_calls = [c for c in fake_queries if c[0] == "summary" and c[4]]
-    assert premium_calls == [
-        ("summary", "2026-11-01", "2026-12-01", "user", "claude"),
-        ("summary", "2026-10-01", "2026-11-01", "user", "claude"),
-    ]
-    assert ("daily", "2026-10-01", "2026-11-21") in fake_queries
-    assert len([c for c in fake_queries if c[0] == "summary"]) == 2 * len(queries.GROUP_BY) + 2
+
+def test_build_data_uses_history_months(fake_queries):
+    data = export.build_data(Settings(history_months=1), now=NOW)
+    assert data["periods"]["history"] == {"start": "2026-10-01", "end": "2026-11-21"}
+    assert {c[:2] for c in fake_queries} == {("2026-10-01", "2026-11-21")}
 
 
 def test_build_data_is_json_serializable(fake_queries):
@@ -265,62 +287,60 @@ def test_build_data_runs_every_query_in_one_snapshot(monkeypatch, fake_snapshot)
     monkeypatch.setattr(queries, "fetch_all", fake_fetch_all)
     export.build_data(Settings(), now=NOW)
     assert fake_snapshot.entered == 1
-    # summary per month and grouping, premium per month, daily once, zero-cost per month
-    assert len(conns) == 2 * len(queries.GROUP_BY) + 2 + 1 + 2
+    # one per grouping, plus premium traffic per user
+    assert len(conns) == len(queries.GROUP_BY) + 1
     assert all(c is fake_snapshot.conn for c in conns)
 
 
-def test_build_data_adds_no_team_row(monkeypatch, fake_snapshot):
-    def summary(settings, start, end, group_by="user", model_pattern=None, conn=None):
+def test_build_data_adds_no_team_rows(monkeypatch, fake_snapshot):
+    def by_day(settings, start, end, group_by="user", model_pattern=None, conn=None):
         if group_by == "team":
-            return [row("Squad Alpha", usd=1.0, inp=10, requests=1)]
-        return [row(f"{group_by}-1", usd=3.0, inp=30, requests=4)]
+            return [day_row("2026-11-02", "Squad Alpha", usd=1.0, inp=10, requests=1)]
+        return [day_row(d, f"{group_by}-1", usd=3.0, inp=30, requests=4) for d in ("2026-11-01", "2026-11-02")]
 
-    monkeypatch.setattr(queries, "spend_summary", summary)
-    monkeypatch.setattr(queries, "daily_spend", lambda *a, **k: [])
-    monkeypatch.setattr(queries, "zero_cost_models", lambda *a, **k: [])
-    data = export.build_data(Settings(), now=NOW)
-    for month in ("this_month", "last_month"):
-        teams = data["summary"][month]["team"]
-        assert [r["key"] for r in teams] == [export.NO_TEAM_ROW, "Squad Alpha"]
-        assert teams[0]["usd"] == 2.0 and teams[0]["requests"] == 3 and teams[0]["input_tokens"] == 20
-    assert data["premium_by_user"]["this_month"][0]["key"] == "user-1"
+    monkeypatch.setattr(queries, "spend_by_day", by_day)
+    teams = export.build_data(Settings(), now=NOW)["daily"]["team"]
+    assert [(r["day"], r["key"], r["usd"], r["requests"]) for r in teams] == [
+        ("2026-11-01", export.NO_TEAM_ROW, 3.0, 4),
+        ("2026-11-02", export.NO_TEAM_ROW, 2.0, 3),
+        ("2026-11-02", "Squad Alpha", 1.0, 1),
+    ]
 
 
-def test_add_no_team_adds_the_gap():
-    summary = {
-        "user": [row("a", usd=2.5, inp=100, out=10, requests=5), row("b", usd=1.0, inp=50, requests=2)],
-        "team": [row("Squad", usd=3.0, inp=120, out=10, requests=6)],
-    }
-    export.add_no_team(summary)
-    assert summary["team"][-1] == {**row(export.NO_TEAM_ROW, usd=0.5, inp=30, requests=1)}
-    assert sum(r["usd"] for r in summary["team"]) == pytest.approx(3.5)
-    assert sum(r["requests"] for r in summary["team"]) == 7
+def test_add_no_team_adds_the_gap_per_day():
+    users = [
+        day_row("d1", "a", usd=2.5, inp=100, out=10, requests=5),
+        day_row("d1", "b", usd=1.0, inp=50, requests=2),
+        day_row("d2", "a", usd=1.0, inp=5, requests=1),
+    ]
+    teams = [
+        day_row("d1", "Squad", usd=3.0, inp=120, out=10, requests=6),
+        day_row("d2", "Squad", usd=1.0, inp=5, requests=1),
+    ]
+    out = export.add_no_team(users, teams)
+    assert out == [
+        day_row("d1", "Squad", usd=3.0, inp=120, out=10, requests=6),
+        day_row("d1", export.NO_TEAM_ROW, usd=0.5, inp=30, requests=1),
+        day_row("d2", "Squad", usd=1.0, inp=5, requests=1),
+    ]
+    assert teams == [
+        day_row("d1", "Squad", usd=3.0, inp=120, out=10, requests=6),
+        day_row("d2", "Squad", usd=1.0, inp=5, requests=1),
+    ]
 
 
-def test_add_no_team_sorts_by_spend():
-    summary = {"user": [row("a", usd=10.0, requests=3)], "team": [row("Small", usd=1.0, requests=1)]}
-    export.add_no_team(summary)
-    assert [r["key"] for r in summary["team"]] == [export.NO_TEAM_ROW, "Small"]
+def test_add_no_team_for_a_day_with_no_team_rows():
+    out = export.add_no_team([day_row("d1", "a", usd=10.0, requests=3)], [day_row("d1", "Small", usd=1.0, requests=1)])
+    assert [r["key"] for r in out] == [export.NO_TEAM_ROW, "Small"]
+    assert export.add_no_team([day_row("d2", "a", usd=1.0, requests=1)], []) == [
+        day_row("d2", export.NO_TEAM_ROW, usd=1.0, requests=1)
+    ]
 
 
-def test_add_no_team_not_added_when_totals_match():
-    summary = {"user": [row("a", usd=2.0, inp=10, requests=3)], "team": [row("Squad", usd=2.0, inp=10, requests=3)]}
-    export.add_no_team(summary)
-    assert [r["key"] for r in summary["team"]] == ["Squad"]
-
-
-def test_add_no_team_ignores_float_noise():
-    users = [row(f"u{i}", usd=0.1, inp=1, requests=1) for i in range(10)]
-    summary = {"user": users, "team": [row("Squad", usd=1.0 + 1e-9, inp=10, requests=10)]}
-    export.add_no_team(summary)
-    assert [r["key"] for r in summary["team"]] == ["Squad"]
-
-
-def test_add_no_team_without_team_view():
-    summary = {"user": [row("a", usd=2.0, requests=1)]}
-    export.add_no_team(summary)
-    assert summary == {"user": [row("a", usd=2.0, requests=1)]}
+def test_add_no_team_ignores_float_noise_and_negative_gaps():
+    users = [day_row("d1", f"u{i}", usd=0.1, inp=1, requests=1) for i in range(10)]
+    teams = [day_row("d1", "Squad", usd=1.0 + 1e-9, inp=10, requests=10), day_row("d2", "Extra", usd=1.0, requests=1)]
+    assert [r["key"] for r in export.add_no_team(users, teams)] == ["Squad", "Extra"]
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])

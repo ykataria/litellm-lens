@@ -12,16 +12,7 @@ METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "ou
 
 
 def assert_contract(data: dict) -> None:
-    assert set(data) >= {
-        "version",
-        "generated_at",
-        "meta",
-        "periods",
-        "summary",
-        "premium_by_user",
-        "daily",
-        "zero_cost_models",
-    }
+    assert set(data) >= {"version", "generated_at", "meta", "periods", "daily", "premium_daily_by_user"}
     assert data["version"] == DATA_VERSION
     datetime.strptime(data["generated_at"], "%Y-%m-%dT%H:%M:%SZ")
 
@@ -30,21 +21,17 @@ def assert_contract(data: dict) -> None:
     for group in meta["model_groups"].values():
         assert set(group) == {"label", "pattern"}
     assert set(meta["reference_prices"]) == {"model", "input", "cache_write", "cache_read", "output"}
+    assert isinstance(meta["history_months"], int) and meta["history_months"] >= 1
 
-    assert set(data["periods"]) == {*MONTHS, "daily"}
+    assert set(data["periods"]) == {*MONTHS, "history"}
     for period in data["periods"].values():
         assert date.fromisoformat(period["start"]) < date.fromisoformat(period["end"])
+    start, end = data["periods"]["history"]["start"], data["periods"]["history"]["end"]
 
-    assert set(data["summary"]) == set(MONTHS)
-    for month in MONTHS:
-        assert set(data["summary"][month]) == set(GROUP_BY)
-        for rows in data["summary"][month].values():
-            for row in rows:
-                assert set(row) >= {"key", *METRICS}
-        for row in data["premium_by_user"][month]:
-            assert set(row) >= {"key", *METRICS}
-        for row in data["zero_cost_models"][month]:
-            assert set(row) >= {"model", "provider", "requests", "tokens"}
-
-    for row in data["daily"]:
-        assert set(row) >= {"day", "model", *METRICS}
+    assert set(data["daily"]) == set(GROUP_BY)
+    for rows in [*data["daily"].values(), data["premium_daily_by_user"]]:
+        for row in rows:
+            assert set(row) >= {"day", "key", *METRICS}
+            date.fromisoformat(row["day"])
+            assert start <= row["day"] < end
+        assert [r["day"] for r in rows] == sorted(r["day"] for r in rows)

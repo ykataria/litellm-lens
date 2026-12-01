@@ -223,3 +223,40 @@ def test_spend_summary_applies_distinct_labels(monkeypatch):
         "same (id-two-x)",
         "same (id-one-x)",
     ]
+
+
+@pytest.mark.parametrize("group_by", queries.GROUP_BY)
+def test_spend_by_day_groups_by_day_first(calls, group_by):
+    queries.spend_by_day(Settings(), START, END, group_by)
+    ((sql, params),) = calls
+    assert sql.startswith("SELECT d.date AS day, ")
+    named = group_by in ("user", "team", "key")
+    assert ("GROUP BY 1, 2, 3 ORDER BY 1, usd DESC, 2, 3" if named else "GROUP BY 1, 2 ORDER BY 1, usd DESC, 2") in sql
+    assert params == (START, END, ["litellm-internal-health-check"])
+
+
+def test_spend_by_day_checks_input(calls):
+    with pytest.raises(ValueError, match="group_by must be one of"):
+        queries.spend_by_day(Settings(), START, END, "day")
+    with pytest.raises(ValueError, match="end_date must be after"):
+        queries.spend_by_day(Settings(), END, START)
+    assert calls == []
+
+
+def test_spend_by_day_labels_are_the_same_on_every_day(monkeypatch):
+    """A label shared by two ids gets its suffix on every day, even a day only one id was active."""
+    rows = [
+        {"day": "2026-10-02", **label_row("same", "id-one-xx", 1.0)},
+        {"day": "2026-10-01", **label_row("same", "id-one-xx", 1.0)},
+        {"day": "2026-10-02", **label_row("same", "id-two-xx", 2.0)},
+        {"day": "2026-10-01", **label_row("unassigned", "", 0.5)},
+        {"day": "2026-10-01", **label_row("unassigned", None, 0.25)},
+    ]
+    monkeypatch.setattr(queries, "fetch_all", lambda settings, sql, params, conn=None: [dict(r) for r in rows])
+    out = queries.spend_by_day(Settings(), START, END, "user")
+    assert [(r["day"], r["key"], r["usd"]) for r in out] == [
+        ("2026-10-01", "same (id-one-x)", 1.0),
+        ("2026-10-01", "unassigned", 0.75),
+        ("2026-10-02", "same (id-two-x)", 2.0),
+        ("2026-10-02", "same (id-one-x)", 1.0),
+    ]

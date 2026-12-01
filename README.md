@@ -14,20 +14,23 @@ One page, top to bottom (numbers invented):
 
 ```text
 LLM spend                                   Data as of 2026-11-29 06:00 UTC
-This month: 1 Nov – 30 Nov 2026 (UTC)
+Showing 30 Oct – 28 Nov 2026 (UTC), to date
+
+[This month | Last month | 7 days | 30 days | 90 days | All]  From [  ] To [  ]
+                                         Compared with 30 Sept – 29 Oct 2026
 
 [!] 1 of 4 checks need attention: caching off for 1 person
 
-Summary                                         [This month | Last month]
-  $1,234.56 spent so far in November, on pace for $1,320.00, 8% above ...
+Summary
+  $1,234.56 spent in the last 30 days across 41,200 requests, 8% above ...
   Top insights: Trend · Drivers · Savings · Caching · Models
   Suggestions:  Turn on prompt caching for sam · Use Opus less · ...
 
 Ask about this data          (works when the page is opened on claude.ai)
 
-Spend so far | Month-end projection | Requests | Total tokens | Cache-read share | Cost per request
+Spend | Requests | Total tokens | Cache-read share | Cost per request   (vs the period before)
 
-Daily spend by model         stacked bars, last month to today   [USD | Tokens] [Chart | Table]
+Daily spend by model         stacked bars, one per day in the range   [USD | Tokens] [Chart | Table]
 
 Breakdown                    Users | Teams | Models | Keys | Providers   (sortable table)
 
@@ -41,6 +44,7 @@ See [the dashboard](docs/dashboard.md) for what every section means and the rule
 - **MCP tools** for Claude Code and other MCP clients: spend by user, team, key, model or provider; daily spend by model; models that used tokens but logged $0.
 - **One-file dashboard** that works offline, or a site folder (`index.html` + `data.json`) where a refresh replaces only the data.
 - **Health checks** for stale data, missing usage, unpriced models and people whose prompt caching is not working.
+- **Any date range**: presets (this month, last month, 7, 30 or 90 days, all) or your own dates, over the last 3 months by default. Every card follows the range and compares it with the period before.
 - **Fair month comparisons**: a partial month is projected before it is compared with last month.
 - **Read-only by design**: a role with column-level grants, read-only transactions with a statement timeout, and no free-form SQL.
 - **Standard Postgres connection settings**: a URL, `PG*` variables, `~/.pgpass` or a service file.
@@ -192,6 +196,7 @@ The CLI and the MCP server read environment variables, plus a `.env` file: `LITE
 | `LITELLM_LENS_EXCLUDE_API_KEYS` | `litellm-internal-health-check` | Keys left out of every number. |
 | `LITELLM_LENS_CONNECT_TIMEOUT` | `10` | Seconds to wait for a connection. |
 | `LITELLM_LENS_STATEMENT_TIMEOUT` | `30` | Seconds per query. Set `0` behind PgBouncer in transaction mode. |
+| `LITELLM_LENS_HISTORY_MONTHS` | `3` | Months of history before the current one in the dashboard export (1 to 24). |
 | `LITELLM_LENS_PREMIUM_MODELS`, `LITELLM_LENS_FLAGSHIP_MODELS`, `LITELLM_LENS_SAVINGS_MODELS` | `Claude=claude`, `Opus=opus`, `open models=deepseek\|glm\|...` | Dashboard model groups. |
 | `LITELLM_LENS_REFERENCE_PRICES` | `Claude Sonnet 5.5=2,2.5,0.1,10` | Prices (USD per million tokens) for the savings estimate. |
 | `LITELLM_LENS_ALLOWED_HOSTS`, `LITELLM_LENS_ALLOWED_ORIGINS` | localhost only | HTTP transport only: the `Host` and `Origin` headers it accepts. Set them behind a reverse proxy. |

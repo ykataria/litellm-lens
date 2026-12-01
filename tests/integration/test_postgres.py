@@ -283,12 +283,47 @@ def test_snapshot_rejects_writes(settings):
 
 def test_build_data_against_the_database(settings):
     data = export.build_data(settings, now=datetime(2026, 11, 20, tzinfo=timezone.utc))
-    nov = data["summary"]["this_month"]
+    assert data["periods"]["history"] == {"start": "2026-08-01", "end": "2026-11-21"}
+
+    def nov(rows):
+        return [r for r in rows if NOV[0] <= r["day"] < NOV[1]]
+
     for group in queries.GROUP_BY:
-        assert sum(r["usd"] for r in nov[group]) == pytest.approx(4.5), group
-        assert sum(r["requests"] for r in nov[group]) == 25, group
-    teams = {r["key"]: r for r in nov["team"]}
-    assert teams[export.NO_TEAM_ROW]["usd"] == pytest.approx(2.5)
-    assert teams[export.NO_TEAM_ROW]["requests"] == 10
-    assert [r["key"] for r in data["premium_by_user"]["this_month"]] == ["alice@example.com", "unassigned"]
-    assert data["zero_cost_models"]["this_month"][0]["model"] == "gemini-free"
+        assert sum(r["usd"] for r in nov(data["daily"][group])) == pytest.approx(4.5), group
+        assert sum(r["requests"] for r in nov(data["daily"][group])) == 25, group
+    no_team = [r for r in nov(data["daily"]["team"]) if r["key"] == export.NO_TEAM_ROW]
+    assert sum(r["usd"] for r in no_team) == pytest.approx(2.5)
+    assert sum(r["requests"] for r in no_team) == 10
+    assert {r["key"] for r in nov(data["premium_daily_by_user"])} == {"alice@example.com", "unassigned"}
+    free = [r for r in nov(data["daily"]["model"]) if r["key"] == "gemini-free"]
+    assert free and sum(r["usd"] for r in free) == 0 and sum(r["input_tokens"] for r in free) > 0
+    # October is inside the history range too
+    assert sum(r["usd"] for r in data["daily"]["user"] if OCT[0] <= r["day"] < OCT[1]) == pytest.approx(4.75)
+
+
+@pytest.mark.parametrize("group_by", queries.GROUP_BY)
+def test_spend_by_day_adds_up_to_spend_summary(settings, group_by):
+    daily = queries.spend_by_day(settings, *NOV, group_by)
+    assert [r["day"] for r in daily] == sorted(r["day"] for r in daily)
+    assert all(NOV[0] <= r["day"] < NOV[1] for r in daily)
+    per_key = {}
+    for r in daily:
+        acc = per_key.setdefault(r["key"], [0.0, 0])
+        acc[0] += r["usd"]
+        acc[1] += r["requests"]
+    summary = {r["key"]: [r["usd"], r["requests"]] for r in queries.spend_summary(settings, *NOV, group_by)}
+    assert per_key.keys() == summary.keys()
+    for key, (usd, requests) in summary.items():
+        assert per_key[key][0] == pytest.approx(usd) and per_key[key][1] == requests, key
+
+
+def test_spend_by_day_keeps_shared_labels_apart(settings):
+    add_names(settings.schema, "LiteLLM_UserTable", [("u3-second-id", "alice@example.com")])
+    add_spend(
+        settings.schema,
+        "LiteLLM_DailyUserSpend",
+        [("u3-second-id", "k9", "m", "p", "2026-11-07", 0.5, 10, 1, 0, 0, 1)],
+    )
+    keys = {r["key"] for r in queries.spend_by_day(settings, *NOV, "user")}
+    assert {"alice@example.com (u1)", "alice@example.com (u3-secon)"} <= keys
+    assert "alice@example.com" not in keys

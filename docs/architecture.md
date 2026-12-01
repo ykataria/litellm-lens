@@ -26,7 +26,7 @@ flowchart LR
 1. The LiteLLM proxy writes one row per day, user or team, API key and model into its daily spend tables.
 2. litellm-lens connects as a read-only role and runs fixed `SELECT` queries over those tables, joining names from the user, team and key tables.
 3. The **MCP server** returns the rows to a client as tool results.
-4. The **export** runs the same queries for this month and last month in one read-only snapshot, cleans the rows, adds a `(no team)` row so the team view adds up, and writes them into the dashboard page, or into `data.json` beside it.
+4. The **export** runs the same queries with one row per day and group, over the current month and the `LITELLM_LENS_HISTORY_MONTHS` months before it (3 by default), in one read-only snapshot. It cleans the rows, adds a `(no team)` row per day so the team view adds up, and writes them into the dashboard page, or into `data.json` beside it. The page totals whatever date range the viewer picks.
 5. A scheduled job (`scripts/refresh.sh` or the Docker Compose loop) repeats the export, by default hourly. Optionally, `refresh.sh` copies the site to a web server folder. See [refresh and scheduling](refresh-and-scheduling.md).
 6. Publishing to a claude.ai artifact is separate: a Claude session does it, by hand or from a `/loop` or desktop scheduled task, following the prompts in [`deploy/claude/`](../deploy/claude/). Scheduled jobs cannot publish.
 

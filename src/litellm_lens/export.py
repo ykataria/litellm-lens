@@ -22,7 +22,7 @@ from litellm_lens import queries
 from litellm_lens.config import Settings
 from litellm_lens.db import snapshot
 
-DATA_VERSION = 1
+DATA_VERSION = 2
 NO_TOKENS_ROW = "(no tokens or cost)"
 NO_TEAM_ROW = "(no team)"
 METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "requests")
@@ -38,22 +38,22 @@ def month_add(d: date, months: int) -> date:
     return date(d.year + m // 12, m % 12 + 1, 1)
 
 
-def periods_for(today: date) -> dict[str, tuple[date, date]]:
-    """This month, last month, and the daily chart range (last month's start to today)."""
+def periods_for(today: date, history_months: int = 3) -> dict[str, tuple[date, date]]:
+    """This month, last month, and the history range: ``history_months`` before this month, to today."""
     this_start = today.replace(day=1)
     return {
         "this_month": (this_start, month_add(this_start, 1)),
         "last_month": (month_add(this_start, -1), this_start),
-        "daily": (month_add(this_start, -1), today + timedelta(days=1)),
+        "history": (month_add(this_start, -history_months), today + timedelta(days=1)),
     }
 
 
 def tidy(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Round floats, trim names, and fold rows with no spend and no tokens.
 
-    Such rows are mostly failed requests (an unknown key or model name). In summary rows
-    they are folded into one ``(no tokens or cost)`` row, so every total stays exact; in
-    daily rows they are dropped.
+    Such rows are mostly failed requests (an unknown key or model name). Rows with a
+    ``key`` are folded into one ``(no tokens or cost)`` row (one per ``day`` for daily
+    rows), so every total stays exact; rows without a ``key`` are dropped.
     """
     keep, empty = [], []
     for r in rows:
@@ -62,25 +62,43 @@ def tidy(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         }
         (keep if clean.get("usd") or clean.get("input_tokens") or clean.get("output_tokens") else empty).append(clean)
     if empty and "key" in empty[0]:
-        folded = dict.fromkeys(empty[0], 0)
-        folded.update(key=NO_TOKENS_ROW, requests=sum(r.get("requests") or 0 for r in empty))
-        keep.append(folded)
+        folded: dict[Any, dict[str, Any]] = {}
+        for r in empty:
+            acc = folded.get(r.get("day"))
+            if acc is None:
+                acc = folded[r.get("day")] = {**dict.fromkeys(r, 0), "key": NO_TOKENS_ROW}
+                if "day" in r:
+                    acc["day"] = r["day"]
+            acc["requests"] += r.get("requests") or 0
+        keep.extend(folded.values())
+        if "day" in empty[0]:
+            keep.sort(key=lambda r: r["day"])  # stable: within a day, by spend, folded row last
     return keep
 
 
-def add_no_team(summary: dict[str, list[dict[str, Any]]]) -> None:
-    """Add a ``(no team)`` row so the team view adds up to the same total as the others.
+def add_no_team(users: list[dict[str, Any]], teams: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Teams per day, plus a ``(no team)`` row per day so they add up to the user totals.
 
     LiteLLM does not write a team row for a request whose key has no team, so team
     totals are otherwise lower than user and model totals.
     """
-    users, teams = summary.get("user") or [], summary.get("team")
-    if teams is None:
-        return
-    gap = {m: sum(r.get(m) or 0 for r in users) - sum(r.get(m) or 0 for r in teams) for m in METRICS}
-    if gap["usd"] > 0.005 or gap["requests"] > 0 or gap["input_tokens"] > 0:
-        teams.append({"key": NO_TEAM_ROW, **{m: round(max(v, 0), 6) for m, v in gap.items()}})
-        teams.sort(key=lambda r: -(r.get("usd") or 0))
+
+    def per_day(rows):
+        out: dict[str, dict[str, float]] = {}
+        for r in rows:
+            acc = out.setdefault(r["day"], dict.fromkeys(METRICS, 0))
+            for m in METRICS:
+                acc[m] += r.get(m) or 0
+        return out
+
+    team_days = per_day(teams)
+    gaps = []
+    for day, u in per_day(users).items():
+        t = team_days.get(day, dict.fromkeys(METRICS, 0))
+        gap = {m: u[m] - t[m] for m in METRICS}
+        if gap["usd"] > 5e-7 or any(gap[m] > 0 for m in METRICS if m != "usd"):
+            gaps.append({"day": day, "key": NO_TEAM_ROW, **{m: round(max(v, 0), 6) for m, v in gap.items()}})
+    return sorted([*teams, *gaps], key=lambda r: (r["day"], -(r.get("usd") or 0)))
 
 
 def meta(settings: Settings) -> dict[str, Any]:
@@ -91,6 +109,7 @@ def meta(settings: Settings) -> dict[str, Any]:
     return {
         "source": "litellm",
         "excluded_api_keys": len(settings.exclude_api_keys),
+        "history_months": settings.history_months,
         "model_groups": {
             "premium": group(settings.premium),
             "flagship": group(settings.flagship),
@@ -107,40 +126,28 @@ def meta(settings: Settings) -> dict[str, Any]:
 
 
 def build_data(settings: Settings, now: datetime | None = None) -> dict[str, Any]:
-    """Query the database and return the dashboard data for this month and last month."""
+    """Query the database and return per-day dashboard data for the history range.
+
+    Every grouping has one row per UTC day and group, so the page can total any date
+    range inside the history range.
+    """
     now = now or datetime.now(timezone.utc)
-    p = periods_for(now.date())
-
-    def rng(name: str) -> tuple[str, str]:
-        a, b = p[name]
-        return a.isoformat(), b.isoformat()
-
-    months = ("this_month", "last_month")
+    p = periods_for(now.date(), settings.history_months)
+    start, end = (d.isoformat() for d in p["history"])
     # One read-only snapshot, so every view adds up even while LiteLLM keeps writing.
     with snapshot(settings) as conn:
-        summary = {
-            m: {g: tidy(queries.spend_summary(settings, *rng(m), g, conn=conn)) for g in queries.GROUP_BY}
-            for m in months
-        }
+        daily = {g: tidy(queries.spend_by_day(settings, start, end, g, conn=conn)) for g in queries.GROUP_BY}
         # Per-user premium traffic only: a cheap model with automatic caching can hide a
         # user's uncached premium calls in their overall numbers.
-        premium = {
-            m: tidy(queries.spend_summary(settings, *rng(m), "user", settings.premium.pattern, conn=conn))
-            for m in months
-        }
-        daily = tidy(queries.daily_spend(settings, *rng("daily"), conn=conn))
-        zero = {m: queries.zero_cost_models(settings, *rng(m), conn=conn) for m in months}
-    for m in months:
-        add_no_team(summary[m])
+        premium = tidy(queries.spend_by_day(settings, start, end, "user", settings.premium.pattern, conn=conn))
+    daily["team"] = add_no_team(daily["user"], daily["team"])
     return {
         "version": DATA_VERSION,
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "meta": meta(settings),
         "periods": {k: {"start": a.isoformat(), "end": b.isoformat()} for k, (a, b) in p.items()},
-        "summary": summary,
-        "premium_by_user": premium,
         "daily": daily,
-        "zero_cost_models": zero,
+        "premium_daily_by_user": premium,
     }
 
 

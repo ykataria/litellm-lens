@@ -73,6 +73,12 @@ Notes on `LITELLM_LENS_EXCLUDE_API_KEYS`:
 
 Why health checks are excluded by default: [LiteLLM notes](litellm-notes.md#background-health-checks).
 
+## Dashboard history
+
+| Variable | Default | Example | Notes |
+|---|---|---|---|
+| `LITELLM_LENS_HISTORY_MONTHS` | `3` | `6` | Months before the current one that `litellm-lens export` includes, from 1 to 24. The dashboard's date picker can choose any range inside them. More months make `data.json` bigger: about 100 to 150 KB per month for a team of 15 people. The MCP tools are not affected. |
+
 ## Dashboard model groups and reference prices
 
 These settings only change how the dashboard labels and judges models. They do not change the MCP tools.

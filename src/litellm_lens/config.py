@@ -31,6 +31,7 @@ HEALTH_CHECK_KEY = "litellm-internal-health-check"
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Hosts the HTTP transport answers to, as Host header patterns (DNS-rebinding protection).
 LOCAL_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+MAX_HISTORY_MONTHS = 24
 
 
 class ConfigError(ValueError):
@@ -63,6 +64,8 @@ class Settings:
     exclude_api_keys: tuple[str, ...] = (HEALTH_CHECK_KEY,)
     connect_timeout: int = 10
     statement_timeout_ms: int = 30_000
+    # Dashboard export: months of history before the current one.
+    history_months: int = 3
     # Dashboard groups: "premium" is the costly family whose caching matters most,
     # "flagship" its most expensive tier, "savings" the cheaper models whose
     # savings are estimated against the reference prices.
@@ -81,6 +84,10 @@ class Settings:
     def __post_init__(self) -> None:
         if not _IDENTIFIER.match(self.schema):
             raise ConfigError(f"LITELLM_LENS_SCHEMA must be a plain identifier, got {self.schema!r}")
+        if not 1 <= self.history_months <= MAX_HISTORY_MONTHS:
+            raise ConfigError(
+                f"LITELLM_LENS_HISTORY_MONTHS must be from 1 to {MAX_HISTORY_MONTHS}, got {self.history_months}"
+            )
 
 
 def _group(env: Mapping[str, str], name: str, default: ModelGroup) -> ModelGroup:
@@ -140,6 +147,7 @@ def settings_from(env: Mapping[str, str]) -> Settings:
         exclude_api_keys=keys,
         connect_timeout=_int(env, "LITELLM_LENS_CONNECT_TIMEOUT", defaults.connect_timeout),
         statement_timeout_ms=_int(env, "LITELLM_LENS_STATEMENT_TIMEOUT", defaults.statement_timeout_ms // 1000) * 1000,
+        history_months=_int(env, "LITELLM_LENS_HISTORY_MONTHS", defaults.history_months),
         premium=_group(env, "LITELLM_LENS_PREMIUM_MODELS", defaults.premium),
         flagship=_group(env, "LITELLM_LENS_FLAGSHIP_MODELS", defaults.flagship),
         savings=_group(env, "LITELLM_LENS_SAVINGS_MODELS", defaults.savings),

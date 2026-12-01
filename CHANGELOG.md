@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Date range picker on the dashboard: presets (this month, last month, 7, 30 and 90 days, all) and From/To dates. Every card follows the range and compares it with the period just before it (the previous month for a month).
+- `LITELLM_LENS_HISTORY_MONTHS` (default 3, up to 24): how many months before the current one the dashboard export covers.
+- `spend_by_day` query: spend per UTC day and user, team, key, model or provider.
+
+### Changed
+
+- Dashboard data is now version 2: one row per day for every grouping (`daily.<grouping>`) and per-user premium traffic (`premium_daily_by_user`), over the history range. `summary`, `premium_by_user` and `zero_cost_models` are gone; the page totals any range itself. A version 1 `data.json` shows an error asking for a new export.
+- The dashboard opens on the last 30 days instead of the current month. Status checks look at the last 30 days.
+- The Ask box sends Claude totals for the selected range and its comparison, not the whole data file.
+
 ## [0.1.0] - 2026-11-29
 
 Initial release.

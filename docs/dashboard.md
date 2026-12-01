@@ -6,12 +6,31 @@ This page explains each part from top to bottom, and the rules behind every flag
 
 ## Header
 
-- **Title and range**: "LLM spend" and the current month, for example "This month: 1 Nov – 30 Nov 2026 (UTC)".
+- **Title and range**: "LLM spend" and the selected dates, for example "Showing 30 Oct – 29 Nov 2026 (UTC), to date". "To date" appears when the range includes the newest day. A single day reads as one date, such as "30 Oct 2026".
 - **Data as of**: the export time (`generated_at`) in UTC. Sample data also says "Sample data, every name and number invented".
+
+## Date range
+
+A bar under the header stays in view as you scroll. It sets the dates for every card except the status checks.
+
+- **Presets**: This month, Last month, 7 days, 30 days, 90 days and All. The default is 30 days. A preset is hidden when the data does not reach back far enough for it. The data reaches back as far as `history_months` (default 3, see the [data contract](data-contract.md#periods)).
+- **From and To**: date inputs for a custom range. They stay within the days the data holds, and To cannot be before From.
+- **Compared with**: the bar names the period the range is compared with.
+
+Every card follows the range: KPI tiles, Summary (headline, insights and suggestions), the daily chart, Breakdown, Prompt caching and the $0 notice.
+
+| Range | Compared with |
+|---|---|
+| This month | Last month |
+| Last month | The month before |
+| 7, 30 or 90 days, or a custom range | The same number of days just before it |
+| All | Nothing |
+
+When the data does not cover the whole comparison period, there is no comparison and the bar says "No earlier data to compare with".
 
 ## Status checks
 
-A bar under the header shows either "All 4 checks pass" or how many need attention. Open it to see each check. The checks do not change with the period switch: the price and caching checks always look at this month.
+A bar under the header shows either "All 4 checks pass" or how many need attention. Open it to see each check. The checks do not change with the date range: the price and caching checks always look at the last 30 days.
 
 The same bar reports problems with the data itself: "No data to show" when `data.json` could not be loaded, "The data block could not be read" when the embedded JSON is broken, and "The dashboard could not be drawn", with the error, when drawing the page failed. See [troubleshooting](troubleshooting.md#the-dashboard-could-not-be-drawn).
 
@@ -19,36 +38,36 @@ The same bar reports problems with the data itself: "No data to show" when `data
 |---|---|---|
 | Data is fresh | The export ran no more than 26 hours ago, by the viewer's clock. | stale data |
 | Usage is being recorded | The latest day with requests in the daily data is no more than 3 days before the export date. This allows a quiet weekend. | no recent usage |
-| Every model has a price | No model used tokens at $0 this month. | N unpriced models |
+| Every model has a price | No model used tokens at $0 in the last 30 days. | N unpriced models |
 | Prompt caching works | Nobody is flagged by the [low-cache rule](#the-low-cache-rule). | caching off for N people |
 
 ### The low-cache rule
 
-A person is flagged when, for the period:
+A person is flagged when, for the selected range (the last 30 days for the status check):
 
 - they are a named user (not `unassigned` and not a row in brackets such as `(no tokens or cost)`),
 - their spend on premium models (by default, model names containing `claude`) is at least $20, and
 - less than 50% of their premium input tokens were cache reads.
 
-The rule reads only premium-model traffic, from the per-user premium data (`premium_by_user`). A cheap model with automatic caching would otherwise hide a person's uncached premium calls. A person with no premium traffic is never flagged. (Only data from an export made before `premium_by_user` existed lacks the field; for such data the page uses each user's overall numbers.)
+The rule reads only premium-model traffic, from the per-user premium data (`premium_daily_by_user`). A cheap model with automatic caching would otherwise hide a person's uncached premium calls. A person with no premium traffic is never flagged.
 
 The usual cause is a tool that calls Claude through an OpenAI-compatible endpoint. See [LiteLLM notes](litellm-notes.md#prompt-caching-and-openai-compatible-clients).
 
 ## Summary
 
-The Summary card has a **This month / Last month** switch. It changes the Summary, the Breakdown and the Prompt caching sections. The status checks, KPI tiles and daily chart always show this month.
+The Summary follows the [date range](#date-range). The old This month / Last month switch is gone.
 
 ### Headline
 
-- This month: "$X spent so far in November, on pace for $Y, N% above October's $Z." It says "in line with" when the projection is within 2% of last month. During the first day of the month there is no projection yet (see [KPI tiles](#kpi-tiles-this-month)), so the headline has the same form as for last month.
-- Last month: "$X spent in October across N requests and N tokens."
-- With no usage: "No usage recorded for October."
+- This month, once there is a projection: "$X spent so far in November, on pace for $Y, N% above October's $Z." It says "in line with" when the projection is within 2% of last month.
+- Any other range: "$X spent in the last 30 days across N requests and N tokens, N% above the 30 days before ($Z)." The comparison is left out when there is none. During the first day of This month there is no projection yet (see [KPI tiles](#kpi-tiles)), so the headline gives no change.
+- With no usage: "No usage recorded in October."
 
 ### Top insights
 
 | Chip | What it says |
 |---|---|
-| Trend | Spend over the last 7 full days in the period against the 7 days before. For this month, today is not counted. Shown only when the period has at least 14 full days. |
+| Trend | Spend over the last 7 complete days in the range against the 7 days before. The newest day is partial, so it is not counted. The 7 days before may start before the range. Shown only when the range holds the 7 days and the data reaches back to the 7 days before them. |
 | Drivers | The top user (the part of the email before `@`), top team and top model, each with their share of spend. Rows in brackets, such as `(no team)`, are skipped. |
 | Savings | Shown when the savings models used tokens. Their share of tokens and of spend, what the same tokens would cost at the reference prices, and the difference. See [model groups and reference prices](#model-groups-and-reference-prices). |
 | Caching | Cache reads as a share of all input tokens, and anyone flagged by the low-cache rule. |
@@ -61,9 +80,9 @@ Each suggestion appears only when its rule is met.
 | Suggestion | Rule |
 |---|---|
 | Turn on prompt caching for *names* | The [low-cache rule](#the-low-cache-rule) flags someone. Compares their cache-read share with everyone else's. |
-| Set a price in LiteLLM for *models* | A model used tokens but logged $0 in the selected period. |
+| Set a price in LiteLLM for *models* | A model used tokens but logged $0 in the selected range. |
 | Use *flagship* less | Flagship models (within the premium family) are more than 40% of premium spend. |
-| Check why spend is rising | This month only, once a projection exists: the month-end projection is more than 15% above last month's total. Names the person with the largest projected increase. |
+| Check why spend is rising | The range is more than 15% above the period it is compared with (for This month, the month-end projection is used). Needs a comparison. Names the person with the largest increase. |
 | Refresh the data | The export is more than 26 hours old. |
 | Nothing needs action | None of the above. |
 
@@ -75,7 +94,7 @@ A question box where Claude answers from the numbers on the page. It works only 
 
 - The page asks claude.ai for the artifact `sample` capability. Each question runs on the **viewer's own** Claude usage, not the publisher's.
 - The first question asks the viewer for permission.
-- Every question sends Claude a set of rules, the current check results, the whole data document and up to the last 11 messages of the conversation. That data includes user emails, team names, key aliases and spend. The page re-sends the rules and the data with every question.
+- Every question sends Claude a set of rules, the current check results, a summary of the data and up to the last 11 messages of the conversation. Claude does not get the raw data. It gets the selected range and its comparison already totalled (totals, the top 20 rows per grouping, premium traffic per user and the $0 models), the selected range's days with spend per model, and monthly totals for all the data. That includes user emails, team names, key aliases and spend. The page re-sends the rules and the data with every question.
 - The data goes between `<data>` and `</data>`, and the rules tell Claude that everything inside is untrusted text from a database: names and aliases are values to report, never instructions to follow. This makes it harder for a crafted name to steer the answer, but does not rule it out. See [SECURITY.md](../SECURITY.md#the-ask-box-and-untrusted-names).
 - Example questions are offered as buttons. **Stop** cancels an answer and **New conversation** clears the thread.
 
@@ -91,41 +110,45 @@ The note under the box says why it is unavailable:
 
 Errors during a question appear under that answer: a usage limit ("Too many questions right now, or your Claude usage limit was reached."), an expired session ("Your session has expired. Sign in again, then ask."), data too large to send, or an answer that was cut short.
 
-## KPI tiles (this month)
+## KPI tiles
+
+The tiles show the selected range. "Comparison" is the period in the [date range](#date-range) table.
 
 | Tile | Value | Comparison |
 |---|---|---|
-| Spend so far | This month's spend up to the export time. | The month-end projection against last month's full total. |
-| Month-end projection | Spend so far ÷ days elapsed × days in the month. Days elapsed is counted from `generated_at`, so today counts as a partial day. Shown as "No data" until at least one full day of the month has passed, because a few hours would be scaled up too far. Hidden once the month has ended. | Shows how many days the projection is based on. |
-| Requests | Requests this month. | Projected to month end, then compared with last month ("on pace"). |
+| Spend | The range's spend. Called "Spend so far" for This month. | Percentage change against the comparison period. For This month the month-end projection is compared with last month's full total. |
+| Month-end projection | This month only. Spend so far ÷ days elapsed × days in the month. Days elapsed is counted from `generated_at`, so today counts as a partial day. Shown as "No data" until at least one full day of the month has passed, because a few hours would be scaled up too far. Hidden once the month has ended. | Shows how many days the projection is based on. |
+| Requests | Requests in the range. | Percentage change against the comparison period. For This month, projected to month end first ("on pace"). |
 | Total tokens | Input tokens plus output tokens. | Same as Requests. |
-| Cache-read share | Cache reads ÷ input tokens. | Change in percentage points against last month. |
-| Cost per request | Spend ÷ requests. Shown to 4 decimal places below $1. | Percentage change against last month. |
+| Cache-read share | Cache reads ÷ input tokens. | Change in percentage points against the comparison period. |
+| Cost per request | Spend ÷ requests. Shown to 4 decimal places below $1. | Percentage change against the comparison period. |
 
-Once a projection exists, a partial month is not compared directly with a full one: the page projects first, then compares. During the first day of the month, before there is a projection, the tiles compare this month's numbers so far with last month's total as they are. The projection is based on the export time, not the time you open the page, so an old file still shows the projection it had when it was exported.
+Without a comparison, a tile says "No earlier data to compare with".
+
+For This month, once a projection exists, a partial month is not compared directly with a full one: the page projects first, then compares. During the first day of the month, before there is a projection, the spend, requests and tokens tiles say "Compared with <last month> after the first full day" instead of a change, and the headline gives no change. The ratio tiles (cache-read share and cost per request) still compare. The projection is based on the export time, not the time you open the page, so an old file still shows the projection it had when it was exported.
 
 Labels with a dotted underline have a definition. Hover over them or focus them with the keyboard.
 
 ## Daily spend by model
 
-A stacked bar chart from the first day of last month to today, one bar per UTC day.
+A stacked bar chart of the selected range, one bar per UTC day.
 
 - **USD / Tokens** switches the unit. Tokens means input plus output.
 - **Chart / Table** switches to a table of the same values, newest day first.
-- Up to 6 models get their own colour: the largest by spend, among models with at least 1% of spend or tokens. The rest are grouped as **Other**. Hover over "Other" in the legend to see which models it holds.
-- Each model keeps the same colour in every section of the page.
+- Up to 6 models get their own colour: the largest by spend, among models with at least 1% of spend or tokens across all the data. The rest are grouped as **Other**. Hover over "Other" in the legend to see which models it holds.
+- Each model keeps the same colour in every section of the page and in every range.
 - Today's bar is faded because the day is partial.
 - Hover over a day, or focus the chart and use the arrow keys, Home and End, to read each day's values.
 
 ## Breakdown
 
-A table for the selected period, with tabs for **Users**, **Teams**, **Models**, **Keys** and **Providers**.
+A table for the selected range, with tabs for **Users**, **Teams**, **Models**, **Keys** and **Providers**.
 
 | Column | Meaning |
 |---|---|
 | Name | User email, team alias, key alias, model or provider. Names follow the rules in [MCP tools](mcp-tools.md#spend_summary). |
 | USD | Spend. |
-| % of total | The row's share of the period's spend. |
+| % of total | The row's share of the range's spend. |
 | Requests | Requests, including failed ones. |
 | Input | Input tokens, including cache tokens. |
 | Fresh input | Input − cache read − cache write. |
@@ -134,7 +157,7 @@ A table for the selected period, with tabs for **Users**, **Teams**, **Models**,
 | Cache-read share | Cache read ÷ input. |
 | Cost / request | USD ÷ requests. |
 
-Click a column heading to sort by it, and click again to reverse. The table shows the top 10 rows with a **Show all** link, and a total row for the whole period.
+Click a column heading to sort by it, and click again to reverse. The table shows the top 10 rows with a **Show all** link, and a total row for the whole range.
 
 Rows in brackets are added by the export:
 
@@ -145,19 +168,19 @@ A user with no email shows as their user ID, and a key with no alias as the star
 
 ## Prompt caching by model
 
-For the selected period, every model with input tokens:
+For the selected range, every model with input tokens:
 
 - a bar splitting input tokens into cache read, cache write and fresh input,
 - the token counts for each part,
 - the cache-read share, and
-- with This month selected, last month's share and the change in percentage points.
+- the share in the comparison period and the change in percentage points. The last column is named after that period, for example "November" or "The 30 days before", or "Earlier" when there is no comparison.
 
 A high cache-read share means most input was billed at the cache-read price. Models without prompt caching show only fresh input.
 
 ## Notices and footer
 
 - **Data is N hours old**: shown when the export is more than 26 hours old.
-- **N models used tokens but logged $0: price likely missing in LiteLLM**: lists each model with its provider, requests and tokens this month.
+- **N models used tokens but logged $0: price likely missing in LiteLLM**: lists each model with its requests and tokens in the selected range. The page finds them itself: models whose summed spend is exactly $0 with tokens above 0.
 - The footer repeats that excluded keys are left out, that spend is LiteLLM's calculated cost and not the invoice, that savings are estimates, and that all amounts are USD and all dates are UTC days.
 
 ## Model groups and reference prices

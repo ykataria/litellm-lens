@@ -73,11 +73,15 @@ def _source(schema: str, group_by: str) -> tuple[str, str, str | None]:
 
 
 def _distinct_labels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop the internal id; where two ids share a label, add a short id to each."""
+    """Drop the internal id; where two ids share a label, add a short id to each.
+
+    Labels are worked out over all ``rows`` at once, so with per-day rows a group keeps
+    the same label on every day.
+    """
     ids: dict[str, set[str]] = {}
     for r in rows:
         ids.setdefault(r["key"], set()).add(str(r.get("_id") or ""))
-    merged: dict[str, dict[str, Any]] = {}
+    merged: dict[tuple[Any, str], dict[str, Any]] = {}
     for r in rows:
         rid = str(r.pop("_id", None) or "")
         same = ids[r["key"]]
@@ -85,14 +89,15 @@ def _distinct_labels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # The shortest prefix (8 characters or more) that tells these ids apart.
             n = next((n for n in range(8, max(map(len, same)) + 1) if len({i[:n] for i in same}) == len(same)), None)
             r["key"] = f"{r['key']} ({rid[:n] if n else rid})"
-        if r["key"] in merged:  # e.g. an empty and a NULL id, both shown as 'unassigned'
-            acc = merged[r["key"]]
+        slot = (r.get("day"), r["key"])
+        if slot in merged:  # e.g. an empty and a NULL id, both shown as 'unassigned'
+            acc = merged[slot]
             for k, v in r.items():
-                if k != "key" and v is not None:
+                if k not in ("key", "day") and v is not None:
                     acc[k] = (acc.get(k) or 0) + v
         else:
-            merged[r["key"]] = r
-    return sorted(merged.values(), key=lambda r: (-(r.get("usd") or 0), r["key"]))
+            merged[slot] = r
+    return sorted(merged.values(), key=lambda r: (r.get("day") or "", -(r.get("usd") or 0), r["key"]))
 
 
 def check_range(start_date: str, end_date: str) -> tuple[str, str]:
@@ -130,6 +135,29 @@ def _where(settings: Settings, start_date: str, end_date: str, model_pattern: st
     return sql, tuple(params)
 
 
+def _grouped(
+    settings: Settings,
+    start_date: str,
+    end_date: str,
+    group_by: str,
+    model_pattern: str | None,
+    conn: Connection | None,
+    by_day: bool,
+) -> list[dict[str, Any]]:
+    if group_by not in GROUP_BY:
+        raise ValueError(f"group_by must be one of: {', '.join(GROUP_BY)}")
+    source, label, ident = _source(settings.schema, group_by)
+    where, params = _where(settings, start_date, end_date, model_pattern)
+    cols = [f"{label} AS key"] + ([f"{ident} AS _id"] if ident else [])
+    if by_day:
+        cols.insert(0, "d.date AS day")
+    n = ", ".join(str(i) for i in range(1, len(cols) + 1))
+    order = ("1, usd DESC, " + ", ".join(str(i) for i in range(2, len(cols) + 1))) if by_day else f"usd DESC, {n}"
+    sql = f"SELECT {', '.join(cols)}, {METRICS} FROM {source} WHERE {where} GROUP BY {n} ORDER BY {order}"
+    rows = fetch_all(settings, sql, params, conn)
+    return _distinct_labels(rows) if ident else rows
+
+
 def spend_summary(
     settings: Settings,
     start_date: str,
@@ -139,18 +167,19 @@ def spend_summary(
     conn: Connection | None = None,
 ) -> list[dict[str, Any]]:
     """Spend, tokens and requests per user, team, key, model or provider, biggest first."""
-    if group_by not in GROUP_BY:
-        raise ValueError(f"group_by must be one of: {', '.join(GROUP_BY)}")
-    source, label, ident = _source(settings.schema, group_by)
-    where, params = _where(settings, start_date, end_date, model_pattern)
-    if ident is None:
-        sql = f"SELECT {label} AS key, {METRICS} FROM {source} WHERE {where} GROUP BY 1 ORDER BY usd DESC, 1"
-        return fetch_all(settings, sql, params, conn)
-    sql = (
-        f"SELECT {label} AS key, {ident} AS _id, {METRICS} FROM {source} WHERE {where} "
-        "GROUP BY 1, 2 ORDER BY usd DESC, 1, 2"
-    )
-    return _distinct_labels(fetch_all(settings, sql, params, conn))
+    return _grouped(settings, start_date, end_date, group_by, model_pattern, conn, by_day=False)
+
+
+def spend_by_day(
+    settings: Settings,
+    start_date: str,
+    end_date: str,
+    group_by: str = "user",
+    model_pattern: str | None = None,
+    conn: Connection | None = None,
+) -> list[dict[str, Any]]:
+    """Like ``spend_summary``, with one row per UTC day (``day``) and group, by day then spend."""
+    return _grouped(settings, start_date, end_date, group_by, model_pattern, conn, by_day=True)
 
 
 def daily_spend(

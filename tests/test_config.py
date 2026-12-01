@@ -23,6 +23,7 @@ def test_defaults():
     assert s.exclude_api_keys == (HEALTH_CHECK_KEY,)
     assert s.connect_timeout == 10
     assert s.statement_timeout_ms == 30_000
+    assert s.history_months == 3
     assert s.premium == ModelGroup("Claude", "claude")
     assert "127.0.0.1:*" in s.allowed_hosts and "localhost:*" in s.allowed_hosts
     assert "http://localhost:*" in s.allowed_origins
@@ -90,6 +91,19 @@ def test_timeouts():
 def test_timeouts_reject_bad_values(name, raw, message):
     with pytest.raises(ConfigError, match=message):
         settings_from({name: raw})
+
+
+def test_history_months():
+    assert settings_from({"LITELLM_LENS_HISTORY_MONTHS": " 6 "}).history_months == 6
+    assert settings_from({"LITELLM_LENS_HISTORY_MONTHS": "24"}).history_months == 24
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"), [("0", "from 1 to 24"), ("25", "from 1 to 24"), ("-1", "negative"), ("x", "whole")]
+)
+def test_history_months_rejects_bad_values(raw, message):
+    with pytest.raises(ConfigError, match=message):
+        settings_from({"LITELLM_LENS_HISTORY_MONTHS": raw})
 
 
 @pytest.mark.parametrize("group", ["premium", "flagship", "savings"])

@@ -1,8 +1,8 @@
 """Fake dashboard data for trying the dashboard without a database.
 
 Every number is built from one invented fact table (day x model x user), so all
-views agree: summary totals equal the daily rows, users and teams add up to the
-model totals, and so on. All names are made up. The dates follow the clock, so
+views agree: on every day, users, teams, keys, models and providers add up to the
+same totals. All names are made up. The dates follow the clock, so
 the sample always looks current.
 """
 
@@ -70,8 +70,8 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
     settings = settings or Settings()
     now = now or datetime.now(timezone.utc)
     rnd = random.Random(seed)
-    p = periods_for(now.date())
-    start, end = p["daily"]
+    p = periods_for(now.date(), settings.history_months)
+    start, end = p["history"]
     keys = {(u, i): k or _hash(u + str(i)) for u, (_, _, ks, _) in USERS.items() for i, k in enumerate(ks)}
 
     facts = []  # (day, model, user, team, key, provider, metrics)
@@ -88,6 +88,8 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
                 continue
             avg_in, cr_share, cw_share, avg_out = SHAPE[model]
             weights = {u: w * rnd.uniform(0.5, 1.5) for u, (_, w, _, _) in USERS.items()}
+            if base == 0:  # a handful of requests: give them to one user, or rounding would drop them
+                weights = {max(weights, key=weights.get): 1.0}
             total_w = sum(weights.values())
             for user, w in weights.items():
                 reqs = round(reqs_total * w / total_w)
@@ -112,18 +114,14 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
                     )
                 )
 
-    def agg(rows, keyfn, label="key"):
+    def agg(rows, keyfn):
         out = defaultdict(lambda: dict.fromkeys(METRICS, 0))
         for r in rows:
-            acc = out[keyfn(r)]
+            acc = out[(r[0], keyfn(r))]
             for m in METRICS:
                 acc[m] += r[6][m]
-        items = [{label: k, **v} for k, v in out.items()]
-        return sorted(items, key=lambda x: -x["usd"])
-
-    def within(rows, name):
-        a, b = (x.isoformat() for x in p[name])
-        return [r for r in rows if a <= r[0] < b]
+        items = [{"day": d, "key": k, **v} for (d, k), v in out.items()]
+        return sorted(items, key=lambda x: (x["day"], -x["usd"], x["key"]))
 
     premium = re.compile(settings.premium.pattern, re.IGNORECASE)
     groupers = {
@@ -133,48 +131,16 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
         "model": lambda r: r[1],
         "provider": lambda r: r[5],
     }
-    months = ("this_month", "last_month")
-
-    def zero_cost(rows):
-        out = []
-        for row in agg(rows, lambda r: (r[1], r[5])):
-            if row["usd"] == 0 and row["input_tokens"] + row["output_tokens"] > 0:
-                model, provider = row["key"]
-                out.append(
-                    {
-                        "model": model,
-                        "provider": provider,
-                        "requests": row["requests"],
-                        "tokens": row["input_tokens"] + row["output_tokens"],
-                    }
-                )
-        return out
-
-    by_day_model = defaultdict(lambda: dict.fromkeys(METRICS, 0))
-    for r in facts:
-        acc = by_day_model[(r[0], r[1])]
-        for m in METRICS:
-            acc[m] += r[6][m]
-    daily = [{"day": d, "model": m, **v} for (d, m), v in sorted(by_day_model.items())]
-
-    summary = {}
-    for m in months:
-        rows = within(facts, m)
-        summary[m] = {
-            g: tidy(agg([r for r in rows if r[3] is not None] if g == "team" else rows, fn))
-            for g, fn in groupers.items()
-        }
-        add_no_team(summary[m])
+    daily = {
+        g: tidy(agg([r for r in facts if r[3] is not None] if g == "team" else facts, fn)) for g, fn in groupers.items()
+    }
+    daily["team"] = add_no_team(daily["user"], daily["team"])
 
     return {
         "version": DATA_VERSION,
         "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "meta": {**meta(settings), "sample": True},
         "periods": {k: {"start": a.isoformat(), "end": b.isoformat()} for k, (a, b) in p.items()},
-        "summary": summary,
-        "premium_by_user": {
-            m: tidy(agg([r for r in within(facts, m) if premium.search(r[1])], groupers["user"])) for m in months
-        },
-        "daily": tidy(daily),
-        "zero_cost_models": {m: zero_cost(within(facts, m)) for m in months},
+        "daily": daily,
+        "premium_daily_by_user": tidy(agg([r for r in facts if premium.search(r[1])], groupers["user"])),
     }
