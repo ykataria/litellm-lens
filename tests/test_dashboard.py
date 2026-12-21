@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -94,12 +95,13 @@ def element_text(dom: str, pattern: str) -> str:
     return unescape(re.sub(r"<[^>]+>", " ", match.group(1))).strip()
 
 
-def test_headless_render(tmp_path, clean_env):
-    chrome = find_chrome()
-    if not chrome:
-        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
-    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+def render_dom(chrome: str, tmp_path: Path, clean_env: dict[str, str], data: dict, script: str = "") -> str:
+    """The page's DOM after load; ``script`` runs after the page's own script, to drive it."""
     page = export.write_file(tmp_path / "dashboard.html", data)
+    if script:
+        text = page.read_text(encoding="utf-8")
+        cut = text.rindex("</body>")
+        page.write_text(f"{text[:cut]}<script>{script}</script>\n{text[cut:]}", encoding="utf-8")
     result = subprocess.run(
         [
             chrome,
@@ -118,9 +120,148 @@ def test_headless_render(tmp_path, clean_env):
         env=clean_env,
     )
     assert result.returncode == 0, result.stderr[-2000:]
-    dom = result.stdout
+    return result.stdout
+
+
+def test_headless_render(tmp_path, clean_env):
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    dom = render_dom(chrome, tmp_path, clean_env, data)
     headline = element_text(dom, r'id="sum-headline"[^>]*>(.*?)</p>')
-    assert "$" in headline and "spent" in headline, headline
+    assert "$" in headline and "spent so far in November" in headline, headline
+    assert re.search(r'data-p="this_month"[^>]*aria-pressed="true"', dom), "This month should be default"
     status = element_text(dom, r'id="status"[^>]*>\s*<summary>(.*?)</summary>')
     assert "Checking" not in status
     assert "checks" in status, status
+    # User-level model breakdown & new insights
+    assert 'class="bd-filter"' in dom
+    assert 'class="exp-btn"' in dom
+    assert 'class="mix-bar"' in dom
+    insights = element_text(dom, r'id="insights"[^>]*>(.*?)</ul>')
+    for chip in ("Users", "Movers", "Rhythm", "Models"):
+        assert chip in insights, insights
+
+
+def test_headless_render_without_user_model_daily(tmp_path, clean_env):
+    """Older data.json files without user_model_daily still render without error."""
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    data.pop("user_model_daily", None)
+    dom = render_dom(chrome, tmp_path, clean_env, data)
+    headline = element_text(dom, r'id="sum-headline"[^>]*>(.*?)</p>')
+    assert "$" in headline and "spent so far in November" in headline, headline
+    status = element_text(dom, r'id="status"[^>]*>\s*<summary>(.*?)</summary>')
+    assert "could not be drawn" not in status
+    assert "checks" in status, status
+    assert 'class="exp-btn"' not in dom
+
+
+# Drives the breakdown table and writes what it saw, as JSON, into <pre id="test-out">.
+INTERACT = """
+setTimeout(function () {
+  var out = {};
+  function q(sel) { return document.querySelectorAll(sel); }
+  function ctrl(re) {
+    return [].filter.call(q('#bd-controls button'), function (b) { return re.test(b.textContent); })[0];
+  }
+  q('#breakdown .exp-btn')[0].click();
+  out.expanded = q('#breakdown .exp-btn[aria-expanded="true"]').length;
+  out.subRows = q('#breakdown tr.sub-row').length;
+  ctrl(/Collapse all/).click();
+  out.subRowsAfterCollapse = q('#breakdown tr.sub-row').length;
+  ctrl(/Expand all/).click();
+  out.expandedAll = q('#breakdown .exp-btn[aria-expanded="true"]').length;
+  out.expandable = q('#breakdown .exp-btn').length;
+  var sel = document.querySelector('#bd-controls select.bd-filter');
+  sel.value = 'claude-opus-5-5';
+  sel.dispatchEvent(new Event('change'));
+  out.filterSub = document.getElementById('bd-sub').textContent;
+  out.filterFoot = document.querySelector('#breakdown .table-foot').textContent;
+  out.filterMixBars = q('#breakdown .mix-bar').length;
+  out.filterRows = q('#breakdown tbody tr').length;
+  document.querySelector('#bd-tabs [data-dim="model"]').click();
+  q('#breakdown .exp-btn')[0].click();
+  out.modelSubRows = q('#breakdown tr.sub-row').length;
+  var pre = document.createElement('pre'); pre.id = 'test-out'; pre.textContent = JSON.stringify(out);
+  document.body.appendChild(pre);
+}, 0);
+"""
+
+
+def test_headless_breakdown_expand_and_filter(tmp_path, clean_env):
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    dom = render_dom(chrome, tmp_path, clean_env, data, INTERACT)
+    out = json.loads(element_text(dom, r'<pre id="test-out">(.*?)</pre>'))
+    assert out["expanded"] == 1 and out["subRows"] > 0, out
+    assert out["subRowsAfterCollapse"] == 0, out
+    assert out["expandedAll"] == out["expandable"] > 1, out
+    assert out["filterSub"].startswith("Filtered to claude-opus-5-5"), out
+    assert "using claude-opus-5-5" in out["filterFoot"], out
+    assert out["filterMixBars"] == 0 and out["filterRows"] > 0, out
+    assert out["modelSubRows"] > 0, out
+
+
+def suggestions(dom: str) -> str:
+    return element_text(dom, r'id="suggestions"[^>]*>(.*?)</ul>')
+
+
+NEW_SUGGESTIONS = (
+    "Investigate cold cache writes on claude-sonnet-5-5",
+    "Investigate failed requests",
+    "Assign teams or users to unattributed spend",
+    "Review Opus defaults for",
+)
+
+
+def test_headless_new_suggestions_fire_on_their_rules(tmp_path, clean_env):
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    november = [r for r in data["daily"]["model"] if r["day"].startswith("2026-11")]
+    usd = sum(r["usd"] for r in november)
+    requests = sum(r["requests"] for r in november)
+    for r in november:
+        if r["key"] == "claude-sonnet-5-5":  # cache writes above reads
+            r["cache_write_tokens"], r["cache_read_tokens"] = r["input_tokens"] // 2, r["input_tokens"] // 10
+        if r["key"] == "claude-opus-5-5":  # Opus small overall, still most of some users' premium spend
+            r["usd"] *= 0.05
+    for r in data["user_model_daily"]:  # ...and most of priya's
+        if (
+            r["day"].startswith("2026-11")
+            and r["user"] == "priya.sharma@example.com"
+            and r["model"] == "claude-opus-5-5"
+        ):
+            r["usd"] *= 20
+    data["daily"]["model"].append(
+        {
+            "day": "2026-11-10",
+            "key": export.NO_TOKENS_ROW,
+            **dict.fromkeys(export.METRICS, 0),
+            "requests": requests // 10,
+        }
+    )
+    data["daily"]["team"].append(
+        {"day": "2026-11-10", "key": export.NO_TEAM_ROW, **dict.fromkeys(export.METRICS, 0), "usd": round(usd * 0.3, 6)}
+    )
+    text = suggestions(render_dom(chrome, tmp_path, clean_env, data))
+    for title in NEW_SUGGESTIONS:
+        assert title in text, text
+    assert "Use Opus less" not in text, text
+
+
+def test_headless_new_suggestions_stay_quiet_on_the_sample(tmp_path, clean_env):
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    text = suggestions(render_dom(chrome, tmp_path, clean_env, data))
+    for title in NEW_SUGGESTIONS:
+        assert title not in text, text

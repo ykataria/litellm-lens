@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from litellm_lens.config import Settings
-from litellm_lens.export import DATA_VERSION, add_no_team, meta, periods_for, tidy
+from litellm_lens.export import DATA_VERSION, add_no_team, cap_models, meta, periods_for, tidy
 
 METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "requests")
 
@@ -38,19 +38,73 @@ SHAPE = {
     "qwen3-coder": (50_000, 0.90, 0.0, 500),
     "gemini-3.8-flash": (8_000, 0.0, 0.0, 300),
 }
-# user: team, weight, API keys (None shows as a hash prefix), premium calls skip caching
+# user: team, weight, API keys (None shows as a hash prefix), premium calls skip caching, model preference multipliers
 USERS = {
-    "priya.sharma@example.com": ("Squad Alpha", 9, ["priya-laptop", "alpha-ci"], False),
-    "tom.baker@example.com": ("Squad Beta", 7, ["tom-dev"], True),
-    "ana.lopez@example.com": ("Data Team", 6, ["data-notebooks"], False),
-    "li.wei@example.com": ("Squad Gamma", 5, [None], False),
-    "sam.okafor@example.com": ("Squad Alpha", 4, ["sam-ide"], False),
-    "nina.k@example.com": ("Squad Beta", 3, [None], False),
-    "omar.h@example.com": ("Platform", 3, ["infra-bots", "deploy-agent"], False),
-    "julia.r@example.com": ("Squad Gamma", 2, ["julia-dev"], False),
-    "ben.t@example.com": ("QA", 2, ["qa-automation"], False),
-    "chloe.m@example.com": ("Data Team", 1, [None], False),
-    "3f9c1e2a-7b4d-4c1a-9e8f-1a2b3c4d5e6f": (None, 0.3, [None], False),  # no email, no team
+    "priya.sharma@example.com": (
+        "Squad Alpha",
+        9,
+        ["priya-laptop", "alpha-ci"],
+        False,
+        {"claude-opus-5-5": 2.4, "claude-sonnet-5-5": 1.3, "deepseek-v4.1-flash": 0.4},
+    ),
+    "tom.baker@example.com": (
+        "Squad Beta",
+        7,
+        ["tom-dev"],
+        True,
+        {"claude-opus-5-5": 1.8, "claude-sonnet-5-5": 1.2, "qwen3-coder": 0.2},
+    ),
+    "ana.lopez@example.com": (
+        "Data Team",
+        6,
+        ["data-notebooks"],
+        False,
+        {"deepseek-v4.1-flash": 2.2, "qwen3-coder": 1.8, "claude-opus-5-5": 0.2},
+    ),
+    "li.wei@example.com": (
+        "Squad Gamma",
+        5,
+        [None],
+        False,
+        {"qwen3-coder": 2.0, "claude-sonnet-5-5": 1.2, "claude-opus-5-5": 0.3},
+    ),
+    "sam.okafor@example.com": (
+        "Squad Alpha",
+        4,
+        ["sam-ide"],
+        False,
+        {"claude-sonnet-5-5": 1.5, "claude-haiku-5-5": 1.4, "claude-opus-5-5": 0.5},
+    ),
+    "nina.k@example.com": (
+        "Squad Beta",
+        3,
+        [None],
+        False,
+        {"deepseek-v4.1-flash": 1.8, "claude-haiku-5-5": 1.5, "claude-opus-5-5": 0.1},
+    ),
+    "omar.h@example.com": (
+        "Platform",
+        3,
+        ["infra-bots", "deploy-agent"],
+        False,
+        {"claude-haiku-5-5": 2.5, "deepseek-v4.1-flash": 1.6, "claude-opus-5-5": 0.0},
+    ),
+    "julia.r@example.com": ("Squad Gamma", 2, ["julia-dev"], False, {"claude-sonnet-5-5": 1.3, "qwen3-coder": 1.4}),
+    "ben.t@example.com": (
+        "QA",
+        2,
+        ["qa-automation"],
+        False,
+        {"deepseek-v4.1-flash": 2.0, "claude-haiku-5-5": 1.6, "claude-opus-5-5": 0.0},
+    ),
+    "chloe.m@example.com": ("Data Team", 1, [None], False, {"claude-sonnet-5-5": 1.1, "deepseek-v4.1-flash": 1.2}),
+    "3f9c1e2a-7b4d-4c1a-9e8f-1a2b3c4d5e6f": (
+        None,
+        0.3,
+        [None],
+        False,
+        {"claude-haiku-5-5": 1.5, "deepseek-v4.1-flash": 1.5, "claude-opus-5-5": 0.0},
+    ),  # no email, no team
 }
 
 
@@ -72,7 +126,7 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
     rnd = random.Random(seed)
     p = periods_for(now.date(), settings.history_months)
     start, end = p["history"]
-    keys = {(u, i): k or _hash(u + str(i)) for u, (_, _, ks, _) in USERS.items() for i, k in enumerate(ks)}
+    keys = {(u, i): k or _hash(u + str(i)) for u, (_, _, ks, _, _) in USERS.items() for i, k in enumerate(ks)}
 
     facts = []  # (day, model, user, team, key, provider, metrics)
     for d in _days(start, end):
@@ -87,7 +141,7 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
             if reqs_total == 0:
                 continue
             avg_in, cr_share, cw_share, avg_out = SHAPE[model]
-            weights = {u: w * rnd.uniform(0.5, 1.5) for u, (_, w, _, _) in USERS.items()}
+            weights = {u: w * prefs.get(model, 1.0) * rnd.uniform(0.5, 1.5) for u, (_, w, _, _, prefs) in USERS.items()}
             if base == 0:  # a handful of requests: give them to one user, or rounding would drop them
                 weights = {max(weights, key=weights.get): 1.0}
             total_w = sum(weights.values())
@@ -95,7 +149,7 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
                 reqs = round(reqs_total * w / total_w)
                 if reqs == 0:
                     continue
-                team, _, user_keys, uncached = USERS[user]
+                team, _, user_keys, uncached, _ = USERS[user]
                 crs, cws = (0.12, 0.01) if uncached and provider == "anthropic" else (cr_share, cw_share)
                 inp = int(reqs * avg_in * rnd.uniform(0.8, 1.2))
                 cr, cw = int(inp * crs), int(inp * cws)
@@ -123,6 +177,15 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
         items = [{"day": d, "key": k, **v} for (d, k), v in out.items()]
         return sorted(items, key=lambda x: (x["day"], -x["usd"], x["key"]))
 
+    def agg_user_model(rows):
+        out = defaultdict(lambda: dict.fromkeys(METRICS, 0))
+        for r in rows:
+            acc = out[(r[0], r[2], r[1])]
+            for m in METRICS:
+                acc[m] += r[6][m]
+        items = [{"day": d, "user": u, "model": m, **v} for (d, u, m), v in out.items()]
+        return sorted(items, key=lambda x: (x["day"], -x["usd"], x["user"], x["model"]))
+
     premium = re.compile(settings.premium.pattern, re.IGNORECASE)
     groupers = {
         "user": lambda r: r[2],
@@ -143,4 +206,5 @@ def build_sample(settings: Settings | None = None, now: datetime | None = None, 
         "periods": {k: {"start": a.isoformat(), "end": b.isoformat()} for k, (a, b) in p.items()},
         "daily": daily,
         "premium_daily_by_user": tidy(agg([r for r in facts if premium.search(r[1])], groupers["user"])),
+        "user_model_daily": cap_models(tidy(agg_user_model(facts))),
     }

@@ -260,3 +260,31 @@ def test_spend_by_day_labels_are_the_same_on_every_day(monkeypatch):
         ("2026-10-02", "same (id-two-x)", 2.0),
         ("2026-10-02", "same (id-one-x)", 1.0),
     ]
+
+
+def test_spend_by_day_user_model_sql_and_params(calls):
+    queries.spend_by_day_user_model(Settings(), START, END)
+    ((sql, params),) = calls
+    assert sql.startswith("SELECT d.date AS day, ")
+    assert " AS model, " in sql
+    assert sql.endswith("GROUP BY 1, 2, 3, 4")
+    assert params == (START, END, ["litellm-internal-health-check"])
+
+
+def test_spend_by_day_user_model_keeps_shared_user_labels_and_models_apart(monkeypatch):
+    rows = [
+        {"day": "2026-10-01", "model": "claude-opus", **label_row("same", "id-one-xx", 2.0)},
+        {"day": "2026-10-01", "model": "claude-sonnet", **label_row("same", "id-one-xx", 1.0)},
+        {"day": "2026-10-02", "model": "claude-opus", **label_row("same", "id-two-xx", 3.0)},
+        {"day": "2026-10-01", "model": "claude-sonnet", **label_row("unassigned", "", 0.5, requests=2)},
+        {"day": "2026-10-01", "model": "claude-sonnet", **label_row("unassigned", None, 0.25, requests=3)},
+    ]
+    monkeypatch.setattr(queries, "fetch_all", lambda settings, sql, params, conn=None: [dict(r) for r in rows])
+    out = queries.spend_by_day_user_model(Settings(), START, END)
+    assert [(r["day"], r["user"], r["model"], r["usd"], r["requests"]) for r in out] == [
+        ("2026-10-01", "same (id-one-x)", "claude-opus", 2.0, 1),
+        ("2026-10-01", "same (id-one-x)", "claude-sonnet", 1.0, 1),
+        ("2026-10-01", "unassigned", "claude-sonnet", 0.75, 5),
+        ("2026-10-02", "same (id-two-x)", "claude-opus", 3.0, 1),
+    ]
+    assert all("key" not in r and "_id" not in r for r in out)

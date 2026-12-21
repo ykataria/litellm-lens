@@ -115,6 +115,73 @@ def test_tidy_folds_failed_rows_per_day():
     assert set(out[1]) == set(rows[0])
 
 
+def test_cap_models_keeps_top_models_per_user_and_folds_the_rest():
+    def row(day, user, model, usd, requests=1):
+        return {
+            "day": day,
+            "user": user,
+            "model": model,
+            **dict.fromkeys(export.METRICS, 0),
+            "usd": usd,
+            "requests": requests,
+        }
+
+    rows = [
+        row("2026-11-01", "a", "m1", 5.0),
+        row("2026-11-01", "a", "m2", 3.0),
+        row("2026-11-01", "a", "m3", 0.5, requests=2),
+        row("2026-11-02", "a", "m3", 0.25, requests=3),
+        row("2026-11-02", "a", "m4", 0.125, requests=4),
+        row("2026-11-01", "b", "m3", 1.0),
+    ]
+    out = export.cap_models(rows, top=2)
+    assert [(r["day"], r["user"], r["model"], r["usd"], r["requests"]) for r in out] == [
+        ("2026-11-01", "a", "m1", 5.0, 1),
+        ("2026-11-01", "a", "m2", 3.0, 1),
+        ("2026-11-01", "b", "m3", 1.0, 1),
+        ("2026-11-01", "a", export.OTHER_MODELS_ROW, 0.5, 2),
+        ("2026-11-02", "a", export.OTHER_MODELS_ROW, 0.375, 7),
+    ]
+
+
+def test_tidy_folds_failed_user_model_rows_per_day():
+    rows = [
+        {
+            "day": "2026-11-01",
+            "user": "a@example.com",
+            "model": "m1",
+            "usd": 1.0,
+            "input_tokens": 1,
+            "output_tokens": 0,
+            "requests": 1,
+        },
+        {
+            "day": "2026-11-01",
+            "user": "unassigned",
+            "model": "bad",
+            "usd": 0.0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "requests": 2,
+        },
+        {
+            "day": "2026-11-01",
+            "user": "a@example.com",
+            "model": "worse",
+            "usd": 0.0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "requests": 3,
+        },
+    ]
+    out = export.tidy(rows)
+    assert [(r["day"], r["user"], r["model"], r["requests"]) for r in out] == [
+        ("2026-11-01", "a@example.com", "m1", 1),
+        ("2026-11-01", export.NO_TOKENS_ROW, export.NO_TOKENS_ROW, 5),
+    ]
+    assert set(out[1]) == set(rows[0])
+
+
 def test_tidy_empty():
     assert export.tidy([]) == []
 
@@ -229,7 +296,7 @@ def day_row(day, key, **kw):
 
 @pytest.fixture
 def fake_queries(monkeypatch, fake_snapshot):
-    """Replace the per-day query; record the arguments of each call."""
+    """Replace the per-day queries; record the arguments of each call."""
     seen = []
 
     def by_day(settings, start, end, group_by="user", model_pattern=None, conn=None):
@@ -240,7 +307,36 @@ def fake_queries(monkeypatch, fake_snapshot):
             day_row(start, "failed", requests=2),
         ]
 
+    def by_day_user_model(settings, start, end, conn=None):
+        assert conn is fake_snapshot.conn
+        seen.append((start, end, "user_model", None))
+        return [
+            {
+                "day": start,
+                "user": " user-1 ",
+                "model": " model-1 ",
+                "usd": 1.0000004,
+                "input_tokens": 10,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0,
+                "requests": 1,
+            },
+            {
+                "day": start,
+                "user": "failed",
+                "model": "bad",
+                "usd": 0.0,
+                "input_tokens": 0,
+                "cache_read_tokens": 0,
+                "cache_write_tokens": 0,
+                "output_tokens": 0,
+                "requests": 2,
+            },
+        ]
+
     monkeypatch.setattr(queries, "spend_by_day", by_day)
+    monkeypatch.setattr(queries, "spend_by_day_user_model", by_day_user_model)
     return seen
 
 
@@ -258,11 +354,17 @@ def test_build_data(fake_queries):
     assert users[0] == {"day": "2026-08-01", **row("user-1", usd=1.0, inp=10, requests=1)}
     assert users[-1] == {"day": "2026-08-01", **row(export.NO_TOKENS_ROW), "requests": 2}
     assert data["premium_daily_by_user"][0]["key"] == "user-1"
+    assert data["user_model_daily"][0]["user"] == "user-1"
+    assert data["user_model_daily"][0]["model"] == "model-1"
+    assert data["user_model_daily"][-1]["user"] == export.NO_TOKENS_ROW
+    assert data["user_model_daily"][-1]["model"] == export.NO_TOKENS_ROW
+    assert data["user_model_daily"][-1]["requests"] == 2
     assert set(fake_queries) == {
         *[("2026-08-01", "2026-11-21", g, None) for g in queries.GROUP_BY],
         ("2026-08-01", "2026-11-21", "user", "claude"),
+        ("2026-08-01", "2026-11-21", "user_model", None),
     }
-    assert len(fake_queries) == len(queries.GROUP_BY) + 1
+    assert len(fake_queries) == len(queries.GROUP_BY) + 2
 
 
 def test_build_data_uses_history_months(fake_queries):
@@ -287,8 +389,8 @@ def test_build_data_runs_every_query_in_one_snapshot(monkeypatch, fake_snapshot)
     monkeypatch.setattr(queries, "fetch_all", fake_fetch_all)
     export.build_data(Settings(), now=NOW)
     assert fake_snapshot.entered == 1
-    # one per grouping, plus premium traffic per user
-    assert len(conns) == len(queries.GROUP_BY) + 1
+    # one per grouping, plus premium traffic per user, plus user x model
+    assert len(conns) == len(queries.GROUP_BY) + 2
     assert all(c is fake_snapshot.conn for c in conns)
 
 
@@ -299,6 +401,7 @@ def test_build_data_adds_no_team_rows(monkeypatch, fake_snapshot):
         return [day_row(d, f"{group_by}-1", usd=3.0, inp=30, requests=4) for d in ("2026-11-01", "2026-11-02")]
 
     monkeypatch.setattr(queries, "spend_by_day", by_day)
+    monkeypatch.setattr(queries, "spend_by_day_user_model", lambda *a, **kw: [])
     teams = export.build_data(Settings(), now=NOW)["daily"]["team"]
     assert [(r["day"], r["key"], r["usd"], r["requests"]) for r in teams] == [
         ("2026-11-01", export.NO_TEAM_ROW, 3.0, 4),

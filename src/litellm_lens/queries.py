@@ -72,16 +72,18 @@ def _source(schema: str, group_by: str) -> tuple[str, str, str | None]:
     }[group_by]
 
 
-def _distinct_labels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _distinct_labels(rows: list[dict[str, Any]], *, extra_keys: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Drop the internal id; where two ids share a label, add a short id to each.
 
     Labels are worked out over all ``rows`` at once, so with per-day rows a group keeps
-    the same label on every day.
+    the same label on every day. ``extra_keys`` lists any additional grouping columns
+    (such as ``model``) that should stay separate when merging duplicate labels.
     """
     ids: dict[str, set[str]] = {}
     for r in rows:
         ids.setdefault(r["key"], set()).add(str(r.get("_id") or ""))
-    merged: dict[tuple[Any, str], dict[str, Any]] = {}
+    skip = {"key", "day", *extra_keys}
+    merged: dict[tuple[Any, ...], dict[str, Any]] = {}
     for r in rows:
         rid = str(r.pop("_id", None) or "")
         same = ids[r["key"]]
@@ -89,15 +91,18 @@ def _distinct_labels(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # The shortest prefix (8 characters or more) that tells these ids apart.
             n = next((n for n in range(8, max(map(len, same)) + 1) if len({i[:n] for i in same}) == len(same)), None)
             r["key"] = f"{r['key']} ({rid[:n] if n else rid})"
-        slot = (r.get("day"), r["key"])
+        slot = (r.get("day"), r["key"], *(r.get(k) for k in extra_keys))
         if slot in merged:  # e.g. an empty and a NULL id, both shown as 'unassigned'
             acc = merged[slot]
             for k, v in r.items():
-                if k not in ("key", "day") and v is not None:
+                if k not in skip and v is not None:
                     acc[k] = (acc.get(k) or 0) + v
         else:
             merged[slot] = r
-    return sorted(merged.values(), key=lambda r: (r.get("day") or "", -(r.get("usd") or 0), r["key"]))
+    return sorted(
+        merged.values(),
+        key=lambda r: (r.get("day") or "", -(r.get("usd") or 0), r["key"], *(r.get(k) or "" for k in extra_keys)),
+    )
 
 
 def check_range(start_date: str, end_date: str) -> tuple[str, str]:
@@ -180,6 +185,26 @@ def spend_by_day(
 ) -> list[dict[str, Any]]:
     """Like ``spend_summary``, with one row per UTC day (``day``) and group, by day then spend."""
     return _grouped(settings, start_date, end_date, group_by, model_pattern, conn, by_day=True)
+
+
+def spend_by_day_user_model(
+    settings: Settings,
+    start_date: str,
+    end_date: str,
+    conn: Connection | None = None,
+) -> list[dict[str, Any]]:
+    """Spend, tokens and requests per UTC day, user and model, by day then spend."""
+    source, label, ident = _source(settings.schema, "user")
+    where, params = _where(settings, start_date, end_date, None)
+    sql = (
+        f"SELECT d.date AS day, {label} AS key, {ident} AS _id, "
+        f"COALESCE(NULLIF(d.model, ''), 'unknown') AS model, {METRICS} "
+        f"FROM {source} WHERE {where} GROUP BY 1, 2, 3, 4"
+    )
+    rows = _distinct_labels(fetch_all(settings, sql, params, conn), extra_keys=("model",))
+    return [
+        {"day": r["day"], "user": r["key"], **{k: v for k, v in r.items() if k not in ("day", "key")}} for r in rows
+    ]
 
 
 def daily_spend(

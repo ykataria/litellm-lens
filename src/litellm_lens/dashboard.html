@@ -189,7 +189,7 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .scroll { overflow-x: auto; }
 .scroll.tall { max-height: 340px; overflow-y: auto; border: 1px solid var(--grid); border-radius: 6px; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-th, td { padding: 6px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
+th, td { padding: 6px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); }
 thead th { color: var(--ink-2); font-weight: 500; font-size: 12px; vertical-align: bottom; background: var(--surface); }
 .scroll.tall thead th { position: sticky; top: 0; z-index: 2; }
 th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; padding-left: 14px; }
@@ -210,6 +210,30 @@ td.name .sw { margin-right: 7px; vertical-align: baseline; }
 .table-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px 12px; color: var(--ink-2); font-size: 12px; }
 .link { border: 1px solid var(--axis); background: var(--surface); border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; color: var(--ink); }
 .link:hover { background: var(--control); }
+
+/* Expandable user <-> model breakdown */
+.bd-filter {
+  font: inherit; font-size: 12px; color: var(--ink); background: var(--control);
+  border: 1px solid transparent; border-radius: 6px; padding: 3px 8px; min-height: 24px; max-width: 240px;
+}
+.exp-btn {
+  border: 0; background: transparent; padding: 0; margin: 0; cursor: pointer;
+  color: inherit; display: inline-flex; align-items: center; gap: 6px;
+  font: inherit; font-weight: inherit; text-align: left;
+}
+.exp-btn .chev { display: inline-block; width: 12px; font-size: 12px; line-height: 1; color: var(--ink-2); transition: transform 0.12s ease; flex: none; }
+.exp-btn:hover .chev, .exp-btn[aria-expanded="true"] .chev { color: var(--ink); }
+.exp-btn[aria-expanded="true"] .chev { transform: rotate(90deg); }
+tr.parent-row { cursor: pointer; }
+tr.parent-row.open td { background: color-mix(in srgb, var(--surface) 96%, var(--ink)); }
+tr.sub-row td { background: color-mix(in srgb, var(--surface) 97%, var(--ink)); font-size: 12px; color: var(--ink-2); border-bottom-color: color-mix(in srgb, var(--grid) 75%, transparent); }
+tr.sub-row td.name { padding-left: 34px; font-weight: 450; color: var(--ink); }
+tr.sub-row:hover td { background: color-mix(in srgb, var(--surface) 92%, var(--ink)); }
+td.mixcell { text-align: left; }
+.mix { display: inline-flex; align-items: center; gap: 6px; max-width: 196px; }
+.mix-bar { display: inline-flex; width: 48px; height: 7px; border-radius: 3px; overflow: hidden; background: var(--grid); flex: none; gap: 1px; }
+.mix-bar i { display: block; height: 100%; flex-basis: 0; background: var(--c, var(--other)); min-width: 2px; }
+.mix-txt { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* Cache split bar */
 .split { display: flex; gap: 2px; height: 20px; min-width: 240px; width: 100%; }
@@ -258,7 +282,7 @@ td.splitcell { width: 34%; min-width: 260px; text-align: left; }
 .sum-grid > div { min-width: 0; }
 .sum-grid h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; color: var(--ink-2); text-transform: uppercase; letter-spacing: 0.05em; }
 .ilist, .slist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
-.ilist li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; }
+.ilist li { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .chip { font-size: 11px; font-weight: 600; color: var(--ink-2); background: var(--control); border-radius: 4px; padding: 1px 6px; justify-self: start; white-space: nowrap; }
 .ilist .txt { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .slist li { border: 1px solid var(--line); border-left: 4px solid var(--axis); border-radius: 6px; padding: 8px 12px; }
@@ -592,6 +616,15 @@ function dayRows(list) { // one row per UTC day and group
 var DAILY = Object.create(null);
 DIMS_ALL.forEach(function (d) { DAILY[d] = dayRows(obj(data.daily)[d]); });
 DAILY.premium = dayRows(data.premium_daily_by_user);
+var USER_MODEL = arr(data.user_model_daily).map(function (r) {
+  r = obj(r);
+  var n = norm(r, 'user');
+  n.user = n.key;
+  n.model = r.model == null || r.model === '' ? '(no name)' : String(r.model);
+  n.day = parseDay(r.day);
+  return n;
+}).filter(function (r) { return isFinite(r.day); });
+var hasUserModel = USER_MODEL.length > 0;
 var daily = DAILY.model;
 function aggRange(list, rg) { // the day rows inside [start, end), summed per group, biggest spend first
   var by = Object.create(null), out = [];
@@ -608,6 +641,40 @@ function rows(rg, dim) { // dim: user, team, key, model, provider, or premium (p
   if (!rg || !rg.ok) return [];
   var k = dim + ':' + rg.start + ':' + rg.end;
   return memo[k] || (memo[k] = aggRange(DAILY[dim] || [], rg));
+}
+function userModelRows(rg) { // (user, model) rows inside [start, end), summed per pair, biggest spend first
+  if (!rg || !rg.ok || !hasUserModel) return [];
+  var k = 'um:' + rg.start + ':' + rg.end;
+  if (memo[k]) return memo[k];
+  var by = Object.create(null), out = [];
+  USER_MODEL.forEach(function (r) {
+    if (!(r.day >= rg.start && r.day < rg.end)) return;
+    var pk = r.user + '\0' + r.model, a = by[pk];
+    if (!a) {
+      a = by[pk] = { user: r.user, model: r.model, key: r.user, usd: 0, req: 0, input: 0, cr: 0, cw: 0, out: 0, fresh: 0, tok: 0 };
+      out.push(a);
+    }
+    a.usd += r.usd; a.req += r.req; a.input += r.input; a.cr += r.cr; a.cw += r.cw; a.out += r.out; a.fresh += r.fresh; a.tok += r.tok;
+  });
+  out.sort(function (a, b) {
+    return b.usd - a.usd || b.tok - a.tok || (a.user < b.user ? -1 : a.user > b.user ? 1 : a.model < b.model ? -1 : a.model > b.model ? 1 : 0);
+  });
+  return (memo[k] = out);
+}
+function userModelIndex(rg) {
+  if (!rg || !rg.ok || !hasUserModel) return { byUser: Object.create(null), byModel: Object.create(null) };
+  var k = 'umi:' + rg.start + ':' + rg.end;
+  if (memo[k]) return memo[k];
+  var byUser = Object.create(null), byModel = Object.create(null);
+  userModelRows(rg).forEach(function (r) {
+    (byUser[r.user] || (byUser[r.user] = [])).push({
+      key: r.model, usd: r.usd, req: r.req, input: r.input, cr: r.cr, cw: r.cw, out: r.out, fresh: r.fresh, tok: r.tok
+    });
+    (byModel[r.model] || (byModel[r.model] = [])).push({
+      key: r.user, usd: r.usd, req: r.req, input: r.input, cr: r.cr, cw: r.cw, out: r.out, fresh: r.fresh, tok: r.tok
+    });
+  });
+  return (memo[k] = { byUser: byUser, byModel: byModel });
 }
 function sum(list) {
   var t = { usd: 0, req: 0, input: 0, cr: 0, cw: 0, out: 0, fresh: 0, tok: 0, n: list.length };
@@ -681,7 +748,7 @@ function presetOk(preset) {
   if (preset === 'this_month') return P.this_month.ok && P.this_month.start <= LAST_DAY;
   return true;
 }
-var R = makeRange(presetOk('last30') ? 'last30' : 'all');
+var R = makeRange(presetOk('this_month') ? 'this_month' : (presetOk('last30') ? 'last30' : 'all'));
 var CHECK = span(Math.max(MIN_DAY, MAX_END - 30 * DAY), MAX_END); // health checks always look at the last 30 days
 
 /* ---------- one colour per model, used everywhere on the page ---------- */
@@ -744,7 +811,8 @@ var TIPS = {
   tok: 'Total tokens = input tokens (which already include cache tokens) + output tokens.',
   proj: 'Month-end projection = spend so far ÷ days elapsed × days in month. Days elapsed is counted from the data timestamp, so today counts as a partial day.',
   fair: 'Last month is a full month and this month is partial, so the month-end projection is compared with last month’s total, not spend so far.',
-  pct: 'This row’s USD as a share of the total for the selected period.'
+  pct: 'This row’s USD as a share of the total for the selected period.',
+  mix: 'Models used by this person in the selected range, weighted by spend. Click a user row to expand per-model metrics. Models past their top 5 are grouped as (other models), and failed requests with no tokens or cost are counted under (no tokens or cost), so the model rows can show fewer requests than the user row.'
 };
 function def(label, tipKey) { return h('span', { class: 'def', tabindex: '0', 'data-tip': TIPS[tipKey], text: label }); }
 
@@ -1060,8 +1128,8 @@ add($('#daily-controls'), [
 
 /* ---------- breakdown tabs ---------- */
 var DIMS = [['user', 'Users', 'User'], ['team', 'Teams', 'Team'], ['model', 'Models', 'Model'], ['key', 'Keys', 'Key'], ['provider', 'Providers', 'Provider']];
-var bd = { dim: 'user', sort: 'usd', dir: -1, all: false };
-var COLS = [
+var bd = { dim: 'user', sort: 'usd', dir: -1, all: false, open: Object.create(null), modelFilter: '' };
+var BASE_COLS = [
   { k: 'key', label: null, get: function (r) { return r.key.toLowerCase(); } },
   { k: 'usd', label: 'USD', get: function (r) { return r.usd; }, fmt: fmtUsd },
   { k: 'pct', label: '% of total', tip: 'pct', get: function (r) { return r.usd; } },
@@ -1074,22 +1142,74 @@ var COLS = [
   { k: 'share', label: 'Cache-read share', tip: 'share', get: share, fmt: fmtPct },
   { k: 'cpr', label: 'Cost / request', tip: 'cpr', get: cpr, fmt: fmtUsdFine }
 ];
+var MIX_COL = { k: 'mix', label: 'Models', tip: 'mix' };
 function tokCell(v) { return h('td', { title: fmtInt(v) + ' tokens', text: fmtTok(v) }); }
 function shareBar(frac) {
   return h('span', { class: 'share' },
     h('span', { class: 'track', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.max(0, Math.min(100, frac * 100)).toFixed(2) + '%' })),
     h('span', { class: 'pct', text: fmtPct(frac) }));
 }
+function modelMixCell(models) {
+  if (!models || !models.length) return h('td', { class: 'mixcell muted', text: '—' });
+  var byUsd = models.some(function (m) { return m.usd > 0; });
+  var metric = byUsd ? 'usd' : (models.some(function (m) { return m.tok > 0; }) ? 'tok' : 'req');
+  var total = models.reduce(function (a, m) { return a + m[metric]; }, 0);
+  var bar = h('span', { class: 'mix-bar', 'aria-hidden': 'true' });
+  models.slice(0, 5).forEach(function (m) {
+    var v = m[metric]; if (!(v > 0) || !(total > 0)) return;
+    bar.appendChild(h('i', { style: 'flex-grow:' + v + ';--c:' + (modelColor[m.key] || 'var(--other)') }));
+  });
+  var top = models[0];
+  var pct = total > 0 ? Math.round(top[metric] / total * 100) + '%' : '';
+  var summary = top.key + (pct ? ' ' + pct : '') + (models.length > 1 ? ' +' + (models.length - 1) : '');
+  var tipLines = models.slice(0, 8).map(function (m) {
+    var p = total > 0 ? Math.round(m[metric] / total * 100) + '%' : '0%';
+    return m.key + ': ' + (byUsd ? fmtUsd(m.usd) : fmtTok(m.tok) + ' tok') + ' (' + p + ', ' + fmtInt(m.req) + ' req)';
+  });
+  if (models.length > 8) tipLines.push('+' + (models.length - 8) + ' more');
+  return h('td', { class: 'mixcell' },
+    h('span', { class: 'mix', tabindex: '0', 'data-tip': tipLines.join(' · ') },
+      bar, h('span', { class: 'mix-txt', text: summary })));
+}
 function renderBreakdown() {
   var host = $('#breakdown'); host.textContent = '';
+  var ctrls = $('#bd-controls'); ctrls.textContent = '';
   var dimDef = DIMS.filter(function (d) { return d[0] === bd.dim; })[0];
-  $('#bd-sub').textContent = rangeText(R.cur) + (R.partial ? ' · to date' : '') + ' · click a column to sort';
-  var list = rows(R.cur, bd.dim);
+  var umi = userModelIndex(R.cur);
+  var activeModels = hasUserModel ? rows(R.cur, 'model').filter(function (r) { return r.key.charAt(0) !== '('; }) : [];
+  if (bd.modelFilter && !activeModels.some(function (m) { return m.key === bd.modelFilter; })) bd.modelFilter = '';
+
+  var filteredUsers = hasUserModel && bd.dim === 'user' && !!bd.modelFilter;
+  var canExpand = hasUserModel && ((bd.dim === 'user' && !bd.modelFilter) || bd.dim === 'model');
+  var showMix = hasUserModel && bd.dim === 'user' && !bd.modelFilter;
+  var cols = showMix ? [BASE_COLS[0], MIX_COL].concat(BASE_COLS.slice(1)) : BASE_COLS;
+  if (bd.sort === 'mix' && !showMix) bd.sort = 'usd';
+
+  $('#bd-sub').textContent = (filteredUsers ? 'Filtered to ' + bd.modelFilter + ' · ' : '') +
+    rangeText(R.cur) + (R.partial ? ' · to date' : '') +
+    ' · click a column to sort' + (canExpand ? ' · click a ' + (bd.dim === 'user' ? 'user' : 'model') + ' to expand' : '');
+
+  var list = filteredUsers ? (umi.byModel[bd.modelFilter] || []) : rows(R.cur, bd.dim);
+  if (hasUserModel && bd.dim === 'user' && activeModels.length) {
+    var sel = h('select', {
+      class: 'bd-filter', 'aria-label': 'Filter users by model',
+      onchange: function () { bd.modelFilter = this.value; bd.open = Object.create(null); bd.all = false; renderBreakdown(); }
+    }, h('option', { value: '', text: 'All models (' + activeModels.length + ')' }));
+    activeModels.forEach(function (m) {
+      sel.appendChild(h('option', { value: m.key, text: m.key + ' (' + fmtUsd(m.usd) + ')', selected: m.key === bd.modelFilter }));
+    });
+    ctrls.appendChild(sel);
+  }
   if (!list.length) { host.appendChild(empty('No data')); return; }
+
   var tot = sum(list);
-  var col = COLS.filter(function (c) { return c.k === bd.sort; })[0] || COLS[1];
+  var col = cols.filter(function (c) { return c.k === bd.sort; })[0] || BASE_COLS[1];
+  function getVal(c, r) {
+    if (c.k === 'mix') return (umi.byUser[r.key] || []).length;
+    return c.get(r);
+  }
   var sorted = list.slice().sort(function (a, b) {
-    var x = col.get(a), yv = col.get(b);
+    var x = getVal(col, a), yv = getVal(col, b);
     if (x == null && yv == null) return b.usd - a.usd;
     if (x == null) return 1;
     if (yv == null) return -1;
@@ -1099,8 +1219,27 @@ function renderBreakdown() {
   });
   var shown = bd.all ? sorted : sorted.slice(0, TOP_N);
 
+  function kidsOf(r) {
+    if (!canExpand || r.key.charAt(0) === '(') return [];
+    return (bd.dim === 'user' ? umi.byUser[r.key] : umi.byModel[r.key]) || [];
+  }
+  if (canExpand) {
+    var expandable = shown.filter(function (r) { return kidsOf(r).length > 0; });
+    if (expandable.length) {
+      var anyOpen = expandable.some(function (r) { return !!bd.open[r.key]; });
+      ctrls.appendChild(h('button', {
+        type: 'button', class: 'link', text: anyOpen ? 'Collapse all' : 'Expand all',
+        onclick: function () {
+          bd.open = Object.create(null);
+          if (!anyOpen) expandable.forEach(function (r) { bd.open[r.key] = true; });
+          renderBreakdown();
+        }
+      }));
+    }
+  }
+
   var head = h('tr');
-  COLS.forEach(function (c) {
+  cols.forEach(function (c) {
     var active = c.k === bd.sort;
     var btn = h('button', {
       type: 'button', class: 'sort' + (c.tip ? ' def' : ''), 'data-tip': c.tip ? TIPS[c.tip] : null,
@@ -1109,24 +1248,72 @@ function renderBreakdown() {
         hideTip(); renderBreakdown();
       }
     }, c.label || dimDef[2], h('span', { class: 'arrow', 'aria-hidden': 'true', text: active ? (bd.dir > 0 ? '▲' : '▼') : '' }));
-    head.appendChild(h('th', { scope: 'col', 'aria-sort': active ? (bd.dir > 0 ? 'ascending' : 'descending') : null }, btn));
+    head.appendChild(h('th', { scope: 'col', style: c.k === 'mix' ? 'text-align:left' : null, 'aria-sort': active ? (bd.dir > 0 ? 'ascending' : 'descending') : null }, btn));
   });
 
+  function toggleRow(key) {
+    if (bd.open[key]) delete bd.open[key]; else bd.open[key] = true;
+    hideTip(); renderBreakdown();
+  }
   function line(r, isTotal) {
-    var tr = h('tr');
-    COLS.forEach(function (c) {
-      if (c.k === 'key') tr.appendChild(h('td', { class: 'name' }, !isTotal && bd.dim === 'model' ? swatch(r.key) : null, isTotal ? 'Total (' + list.length + ')' : r.key));
-      else if (c.k === 'pct') tr.appendChild(h('td', null, isTotal ? '100.0%' : shareBar(tot.usd > 0 ? r.usd / tot.usd : 0)));
-      else if (c.tok) tr.appendChild(tokCell(c.get(r)));
-      else tr.appendChild(h('td', { text: c.fmt(c.get(r)) }));
+    var kids = isTotal ? [] : kidsOf(r);
+    var isOpen = kids.length > 0 && !!bd.open[r.key];
+    var tr = h('tr', {
+      class: kids.length ? ('parent-row' + (isOpen ? ' open' : '')) : null,
+      onclick: kids.length ? function (e) {
+        if (e.target && e.target.closest && e.target.closest('button, a, select, input')) return;
+        toggleRow(r.key);
+      } : null
+    });
+    cols.forEach(function (c) {
+      if (c.k === 'key') {
+        if (isTotal) {
+          tr.appendChild(h('td', { class: 'name', text: 'Total (' + list.length + ')' }));
+        } else if (kids.length) {
+          var btn = h('button', {
+            type: 'button', class: 'exp-btn', 'aria-expanded': String(isOpen),
+            onclick: function () { toggleRow(r.key); }
+          }, h('span', { class: 'chev', 'aria-hidden': 'true', text: '▸' }), bd.dim === 'model' ? swatch(r.key) : null, r.key);
+          tr.appendChild(h('td', { class: 'name' }, btn));
+        } else {
+          tr.appendChild(h('td', { class: 'name' }, bd.dim === 'model' ? swatch(r.key) : null, r.key));
+        }
+      } else if (c.k === 'mix') {
+        tr.appendChild(isTotal ? h('td', { class: 'mixcell muted', text: activeModels.length + (activeModels.length === 1 ? ' model' : ' models') }) : modelMixCell(kids));
+      } else if (c.k === 'pct') {
+        tr.appendChild(h('td', null, isTotal ? '100.0%' : shareBar(tot.usd > 0 ? r.usd / tot.usd : 0)));
+      } else if (c.tok) {
+        tr.appendChild(tokCell(c.get(r)));
+      } else {
+        tr.appendChild(h('td', { text: c.fmt(c.get(r)) }));
+      }
+    });
+    return tr;
+  }
+  function subLine(parent, child) {
+    var tr = h('tr', { class: 'sub-row' });
+    var childShare = parent.usd > 0 ? child.usd / parent.usd : (parent.tok > 0 ? child.tok / parent.tok : 0);
+    var shareTip = 'Share of ' + (bd.dim === 'user' ? shortName(parent.key) + '’s' : parent.key) + (parent.usd > 0 ? ' spend' : ' tokens');
+    cols.forEach(function (c) {
+      if (c.k === 'key') tr.appendChild(h('td', { class: 'name' }, bd.dim === 'user' ? swatch(child.key) : null, child.key));
+      else if (c.k === 'mix') tr.appendChild(h('td', { class: 'mixcell muted', text: '' }));
+      else if (c.k === 'pct') tr.appendChild(h('td', { 'data-tip': shareTip }, shareBar(childShare)));
+      else if (c.tok) tr.appendChild(tokCell(c.get(child)));
+      else tr.appendChild(h('td', { text: c.fmt(c.get(child)) }));
     });
     return tr;
   }
   var body = h('tbody');
-  shown.forEach(function (r) { body.appendChild(line(r, false)); });
+  shown.forEach(function (r) {
+    body.appendChild(line(r, false));
+    var kids = kidsOf(r);
+    if (kids.length && bd.open[r.key]) {
+      kids.forEach(function (k) { body.appendChild(subLine(r, k)); });
+    }
+  });
   host.appendChild(h('div', { class: 'scroll' }, h('table', null, h('thead', null, head), body, h('tfoot', null, line(tot, true)))));
 
-  var foot = h('div', { class: 'table-foot' }, h('span', { text: 'Showing ' + shown.length + ' of ' + list.length + ' ' + dimDef[1].toLowerCase() }));
+  var foot = h('div', { class: 'table-foot' }, h('span', { text: 'Showing ' + shown.length + ' of ' + list.length + ' ' + dimDef[1].toLowerCase() + (filteredUsers ? ' using ' + bd.modelFilter : '') }));
   if (list.length > TOP_N) {
     foot.appendChild(h('button', {
       type: 'button', class: 'link', text: bd.all ? 'Show top ' + TOP_N : 'Show all ' + list.length,
@@ -1138,7 +1325,7 @@ function renderBreakdown() {
 (function () {
   var tabs = $('#bd-tabs');
   function pick(dim, focus) {
-    bd.dim = dim; bd.all = false;
+    bd.dim = dim; bd.all = false; bd.open = Object.create(null); bd.modelFilter = '';
     Array.prototype.forEach.call(tabs.children, function (b) {
       var on = b.getAttribute('data-dim') === dim;
       b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
@@ -1277,6 +1464,65 @@ function weekTrend(rg) { // last 7 complete days in the range against the 7 befo
   return { cur: a, prev: b, from: last - 6 * DAY, to: last };
 }
 function topRow(p, dim) { var l = rows(p, dim).filter(function (r) { return r.key.charAt(0) !== '('; }); return l.length ? l.slice().sort(function (x, y) { return y.usd - x.usd; })[0] : null; }
+function median(vals) {
+  if (!vals.length) return 0;
+  var s = vals.slice().sort(function (a, b) { return a - b; });
+  var m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+function dailyRhythm(rg) { // peak complete day and weekday vs weekend pace
+  var end = R.partial ? Math.min(rg.end, LAST_DAY) : rg.end;
+  if (!(end > rg.start)) return null;
+  var byDay = Object.create(null);
+  daily.forEach(function (r) { if (r.day >= rg.start && r.day < end) byDay[r.day] = (byDay[r.day] || 0) + r.usd; });
+  var nDays = 0, activeDays = 0, sumAll = 0, peakDay = NaN, peakUsd = -1;
+  var wdSum = 0, wdN = 0, weSum = 0, weN = 0;
+  for (var t = rg.start; t < end; t += DAY) {
+    var v = byDay[t] || 0;
+    nDays++; sumAll += v;
+    if (v > 0) activeDays++;
+    if (v > peakUsd) { peakUsd = v; peakDay = t; }
+    var dow = new Date(t).getUTCDay();
+    if (dow === 0 || dow === 6) { weSum += v; weN++; } else { wdSum += v; wdN++; }
+  }
+  if (activeDays < 3 || !(peakUsd > 0) || !(nDays > 0)) return null;
+  return {
+    peakDay: peakDay, peakUsd: peakUsd, avg: sumAll / nDays,
+    wdAvg: wdN >= 2 ? wdSum / wdN : null, weAvg: weN >= 1 ? weSum / weN : null
+  };
+}
+function userModelInsights(rg) { // per-user flagship drivers and savings-model adoption
+  if (!hasUserModel) return { flagshipUsers: [], heavyFlagship: [], savingsUsers: 0 };
+  var per = Object.create(null), savingsSet = Object.create(null);
+  userModelRows(rg).forEach(function (r) {
+    if (r.user === 'unassigned' || r.user.charAt(0) === '(') return;
+    var u = per[r.user] || (per[r.user] = { key: r.user, premUsd: 0, flagUsd: 0 });
+    if (PREMIUM.re.test(r.model)) {
+      u.premUsd += r.usd;
+      if (FLAGSHIP.re.test(r.model)) u.flagUsd += r.usd;
+    }
+    if (SAVINGS.re.test(r.model) && r.tok > 0) savingsSet[r.user] = 1;
+  });
+  var list = Object.keys(per).map(function (k) { return per[k]; });
+  var flagshipUsers = list.filter(function (u) { return u.flagUsd > 0; }).sort(function (a, b) { return b.flagUsd - a.flagUsd; });
+  var heavyFlagship = flagshipUsers.filter(function (u) { return u.premUsd >= 20 && u.flagUsd / u.premUsd >= 0.6; });
+  return { flagshipUsers: flagshipUsers, heavyFlagship: heavyFlagship, savingsUsers: Object.keys(savingsSet).length };
+}
+function biggestShift(curList, prevList, factor) {
+  var prevBy = Object.create(null);
+  prevList.forEach(function (r) { if (r.key.charAt(0) !== '(') prevBy[r.key] = r.usd; });
+  var curBy = Object.create(null);
+  curList.forEach(function (r) { if (r.key.charAt(0) !== '(') curBy[r.key] = r.usd; });
+  var seen = Object.create(null), up = null, down = null;
+  Object.keys(curBy).concat(Object.keys(prevBy)).forEach(function (k) {
+    if (seen[k] || k === 'unassigned') return;
+    seen[k] = 1;
+    var diff = (curBy[k] || 0) * factor - (prevBy[k] || 0);
+    if (!up || diff > up.diff) up = { key: k, diff: diff };
+    if (!down || diff < down.diff) down = { key: k, diff: diff };
+  });
+  return { up: up && up.diff >= 10 ? up : null, down: down && down.diff <= -10 ? down : null };
+}
 
 function checks() {
   var out = [];
@@ -1319,19 +1565,20 @@ function renderSummary() {
   var rg = R.cur, a = analyse(rg), t = a.t, pr = projection();
   $('#sum-sub').textContent = rangeText(rg) + (R.partial ? ' · to date' : '') + ' · change the dates at the top';
   $('#sum-rules').textContent = 'Flagged when someone gets under 50% of ' + PREMIUM.label + ' input from cache on at least $20 of ' + PREMIUM.label +
-    ' spend, when ' + FLAGSHIP.label + ' is over 40% of ' + PREMIUM.label + ' spend, or when spend is more than 15% above the period it is compared with.';
+    ' spend, when ' + FLAGSHIP.label + ' is over 40% of ' + PREMIUM.label + ' spend (or 60% for one person), when cache writes exceed reads on a model, when failed requests reach 5%, when unattributed spend reaches 10–15%, or when spend is more than 15% above the comparison period.';
   var head = $('#sum-headline'), ins = $('#insights'), sug = $('#suggestions');
   head.textContent = ''; ins.textContent = ''; sug.textContent = '';
   if (!t.n || !(t.usd > 0 || t.req > 0)) { head.textContent = 'No usage recorded ' + (R.cur.ok ? R.phrase : 'in this data') + '.'; return; }
 
   // Headline
   var prevT = R.cmp ? totals(R.cmp) : sum([]), c;
+  var thisMonthEarly = R.preset === 'this_month' && !monthEnded && !pr.can;
   if (pr.can) {
     c = changeText(t.usd * pr.factor, prevT.usd);
     head.textContent = fmtUsd(t.usd) + ' spent so far ' + R.phrase + ', on pace for ' + fmtUsd(t.usd * pr.factor) +
       (c ? ', ' + c + ' ' + R.cmpPhrase + '’s ' + fmtUsd(prevT.usd) : '') + '.';
   } else {
-    c = R.preset === 'this_month' && !monthEnded ? null : changeText(t.usd, prevT.usd); // too early to compare totals
+    c = thisMonthEarly ? null : changeText(t.usd, prevT.usd); // too early to compare totals
     head.textContent = fmtUsd(t.usd) + ' spent ' + R.phrase + ' across ' + fmtInt(t.req) + ' requests and ' + fmtTok(t.tok) + ' tokens' +
       (c ? ', ' + c + ' ' + R.cmpPhrase + ' (' + fmtUsd(prevT.usd) + ')' : '') + '.';
   }
@@ -1349,15 +1596,59 @@ function renderSummary() {
   if (tt) drivers.push('Top team ' + tt.key + ' (' + pctTxt(tt.usd / t.usd) + ').');
   if (tm) drivers.push('Top model ' + tm.key + ' (' + pctTxt(tm.usd / t.usd) + ').');
   if (drivers.length) ins.appendChild(insight('Drivers', drivers.join(' ')));
+
+  var active = people(rg);
+  if (active.length >= 2 && t.usd > 0) {
+    var activeUsd = active.reduce(function (acc, r) { return acc + r.usd; }, 0);
+    var med = median(active.map(function (r) { return r.usd; }));
+    // a month in progress would be compared with a full one, so leave the change out
+    var prevActive = R.cmp && !(R.preset === 'this_month' && !monthEnded) ? people(R.cmp).length : 0;
+    var activeDelta = prevActive > 0
+      ? (active.length === prevActive ? ' (same as ' + R.cmpPhrase + ')' : ' (' + (active.length > prevActive ? '+' : '') + (active.length - prevActive) + ' vs ' + R.cmpPhrase + ')')
+      : '';
+    var top3 = active.slice(0, 3).reduce(function (acc, r) { return acc + r.usd; }, 0);
+    ins.appendChild(insight('Users', active.length + ' active users' + activeDelta + ', averaging ' + fmtUsd(activeUsd / active.length) +
+      ' each (median ' + fmtUsd(med) + ').' + (active.length >= 4 ? ' Top 3 account for ' + pctTxt(top3 / t.usd) + ' of spend.' : '')));
+  }
+
+  var f = pr.can ? pr.factor : 1;
+  if (R.cmp && prevT.usd > 0 && !thisMonthEarly) {
+    var uShift = biggestShift(rows(rg, 'user'), rows(R.cmp, 'user'), f);
+    var mShift = biggestShift(rows(rg, 'model'), rows(R.cmp, 'model'), f);
+    var mParts = [];
+    if (uShift.up) mParts.push('Biggest user jump: ' + shortName(uShift.up.key) + ' (+' + fmtUsd(uShift.up.diff) + ').');
+    if (mShift.up) mParts.push('Biggest model jump: ' + mShift.up.key + ' (+' + fmtUsd(mShift.up.diff) + ').');
+    if (mShift.down) mParts.push('Biggest model drop: ' + mShift.down.key + ' (' + fmtUsd(mShift.down.diff) + ').');
+    if (mParts.length) {
+      ins.appendChild(insight('Movers', (pr.can ? 'Projected vs ' + R.cmpPhrase + ': ' : 'Vs ' + R.cmpPhrase + ': ') + mParts.join(' ')));
+    }
+  }
+
+  var umi = userModelInsights(rg);
+  if (a.claude.usd > 0) {
+    var mText = PREMIUM.label + ' is ' + pctTxt(a.claude.usd / t.usd) + ' of spend. ' + FLAGSHIP.label + ' is ' + pctTxt(a.opus.usd / a.claude.usd) + ' of ' + PREMIUM.label + ' spend (' + fmtUsd(a.opus.usd) + ').';
+    if (umi.flagshipUsers.length && a.opus.usd > 0) {
+      var topF = umi.flagshipUsers.slice(0, 2).map(function (u) {
+        return shortName(u.key) + ' (' + pctTxt(u.flagUsd / a.opus.usd) + ')';
+      });
+      mText += ' Driven by ' + topF.join(' and ') + '.';
+    }
+    ins.appendChild(insight('Models', mText));
+  }
   if (a.ds.tok > 0) {
     ins.appendChild(insight('Savings', [cap(SAVINGS.label) + ' handled ' + pctTxt(a.ds.tok / t.tok) + ' of tokens for ' + pctTxt(a.ds.usd / t.usd) + ' of spend. At ' + REF.model + ' prices the same tokens would cost ',
-      def('about ' + fmtUsd(a.onReference), 'ds'), ', so roughly ' + fmtUsd(a.onReference - a.ds.usd) + ' saved.']));
+      def('about ' + fmtUsd(a.onReference), 'ds'), ', so roughly ' + fmtUsd(a.onReference - a.ds.usd) + ' saved.' +
+      (hasUserModel && active.length >= 2 ? ' Used by ' + umi.savingsUsers + ' of ' + active.length + ' active users.' : '')]));
   }
   var sc = share(t);
   ins.appendChild(insight('Caching', 'Cache reads are ' + pctTxt(sc) + ' of input tokens.' +
     (a.low.length ? ' On ' + PREMIUM.label + ', ' + joinNames(a.low) + (a.low.length === 1 ? ' is' : ' are') + ' under 50% (' + pctTxt(share(a.lowSum)) + ' on ' + fmtUsd(a.lowSum.usd) + ' of ' + PREMIUM.label + ' spend).' : ' Everyone with meaningful ' + PREMIUM.label + ' spend is above 50%.')));
-  if (a.claude.usd > 0) {
-    ins.appendChild(insight('Models', PREMIUM.label + ' is ' + pctTxt(a.claude.usd / t.usd) + ' of spend. ' + FLAGSHIP.label + ' is ' + pctTxt(a.opus.usd / a.claude.usd) + ' of ' + PREMIUM.label + ' spend (' + fmtUsd(a.opus.usd) + ').'));
+  var rhy = dailyRhythm(rg);
+  if (rhy) {
+    var mult = rhy.avg > 0 ? (rhy.peakUsd / rhy.avg).toFixed(1) + '×' : '';
+    ins.appendChild(insight('Rhythm', 'Peak day: ' + dfDay.format(rhy.peakDay) + ' (' + fmtUsd(rhy.peakUsd) +
+      (mult ? ', ' + mult + ' the ' + fmtUsd(rhy.avg) + ' daily average' : '') + ').' +
+      (rhy.wdAvg != null && rhy.weAvg != null ? ' Weekdays average ' + fmtUsd(rhy.wdAvg) + '/day vs ' + fmtUsd(rhy.weAvg) + '/day on weekends.' : '')));
   }
 
   // Suggestions
@@ -1373,11 +1664,42 @@ function renderSummary() {
       'These models used tokens but logged $0, so their cost is missing from every total.'));
   }
   if (a.claude.usd > 0 && a.opus.usd / a.claude.usd > 0.4) {
+    var flagWho = umi.flagshipUsers.length
+      ? ' Largest ' + FLAGSHIP.label + ' users: ' + umi.flagshipUsers.slice(0, 2).map(function (u) {
+          return shortName(u.key) + ' (' + fmtUsd(u.flagUsd) + ', ' + pctTxt(u.flagUsd / u.premUsd) + ' of their ' + PREMIUM.label + ' spend)';
+        }).join(' and ') + '.'
+      : '';
     n++; sug.appendChild(suggestion('', 'Use ' + FLAGSHIP.label + ' less',
-      FLAGSHIP.label + ' is ' + pctTxt(a.opus.usd / a.claude.usd) + ' of ' + PREMIUM.label + ' spend (' + fmtUsd(a.opus.usd) + '). Make a cheaper model the default and keep ' + FLAGSHIP.label + ' for the hardest problems.'));
+      FLAGSHIP.label + ' is ' + pctTxt(a.opus.usd / a.claude.usd) + ' of ' + PREMIUM.label + ' spend (' + fmtUsd(a.opus.usd) + ').' + flagWho + ' Make a cheaper model the default and keep ' + FLAGSHIP.label + ' for the hardest problems.'));
+  } else if (umi.heavyFlagship.length) {
+    var hfSum = umi.heavyFlagship.reduce(function (acc, u) { return acc + u.flagUsd; }, 0);
+    var hfPrem = umi.heavyFlagship.reduce(function (acc, u) { return acc + u.premUsd; }, 0);
+    n++; sug.appendChild(suggestion('', 'Review ' + FLAGSHIP.label + ' defaults for ' + joinNames(umi.heavyFlagship),
+      'They spent ' + fmtUsd(hfSum) + ' on ' + FLAGSHIP.label + ' (' + pctTxt(hfSum / hfPrem) + ' of their ' + PREMIUM.label + ' spend). Switching routine work to a cheaper default keeps ' + FLAGSHIP.label + ' for the hardest problems.'));
   }
-  var f = pr.can ? pr.factor : 1;
-  if (R.cmp && prevT.usd > 0 && t.usd * f > prevT.usd * 1.15) {
+  var coldModels = rows(rg, 'model').filter(function (r) {
+    return r.key.charAt(0) !== '(' && r.input >= 1e6 && r.usd >= 10 && r.cw > r.cr && r.cw / r.input >= 0.15;
+  });
+  if (coldModels.length) {
+    var coldSum = sum(coldModels);
+    n++; sug.appendChild(suggestion('warn', 'Investigate cold cache writes on ' + coldModels.map(function (m) { return m.key; }).join(', '),
+      'Cache writes (' + fmtTok(coldSum.cw) + ') exceeded cache reads (' + fmtTok(coldSum.cr) + '). Prompts are paying the cache-write surcharge without being reused, usually from short sessions, changing system prompts, or gaps longer than the cache TTL.'));
+  }
+  var failed = rows(rg, 'model').filter(function (r) { return r.key === '(no tokens or cost)'; })[0];
+  if (failed && failed.req >= 20 && t.req > 0 && failed.req / t.req >= 0.05) {
+    n++; sug.appendChild(suggestion('warn', 'Investigate failed requests (' + fmtInt(failed.req) + ', ' + pctTxt(failed.req / t.req) + ')',
+      fmtInt(failed.req) + ' of ' + fmtInt(t.req) + ' requests logged zero tokens and $0. This usually points to invalid API keys, bad model names, or rate-limit/auth errors.'));
+  }
+  var noTeam = rows(rg, 'team').filter(function (r) { return r.key === '(no team)'; })[0];
+  var unassigned = rows(rg, 'user').filter(function (r) { return r.key === 'unassigned'; })[0];
+  var unattr = [];
+  if (noTeam && t.usd > 0 && noTeam.usd >= 10 && noTeam.usd / t.usd >= 0.15) unattr.push(fmtUsd(noTeam.usd) + ' (' + pctTxt(noTeam.usd / t.usd) + ') has no team');
+  if (unassigned && t.usd > 0 && unassigned.usd >= 10 && unassigned.usd / t.usd >= 0.10) unattr.push(fmtUsd(unassigned.usd) + ' (' + pctTxt(unassigned.usd / t.usd) + ') has no user');
+  if (unattr.length) {
+    n++; sug.appendChild(suggestion('', 'Assign teams or users to unattributed spend',
+      cap(unattr.join(' and ')) + '. Map virtual keys to users and teams in LiteLLM so cost attribution stays accurate.'));
+  }
+  if (R.cmp && prevT.usd > 0 && !thisMonthEarly && t.usd * f > prevT.usd * 1.15) {
     var prevBy = Object.create(null); rows(R.cmp, 'user').forEach(function (r) { prevBy[r.key] = r.usd; });
     var grow = people(rg).map(function (r) { return { key: r.key, inc: r.usd * f - (prevBy[r.key] || 0) }; }).sort(function (x, y) { return y.inc - x.inc; })[0];
     n++; sug.appendChild(suggestion('', 'Check why spend is rising',
@@ -1439,6 +1761,7 @@ var syncRangeControls = function () {};
     'How much are the ' + SAVINGS.label + ' saving us?',
     'Who should fix prompt caching, and why?'
   ];
+  if (hasUserModel) EXAMPLES.splice(3, 0, 'Which users spent the most on ' + FLAGSHIP.label + '?');
   var COPY = {
     not_granted: 'Asking Claude is turned off for this page. You can allow it from the page’s permissions.',
     sampling_disabled: 'Claude isn’t available for this account.',
@@ -1461,9 +1784,15 @@ var syncRangeControls = function () {};
       if (!rg) return null;
       var by = {};
       DIMS_ALL.forEach(function (d) { by[d] = named(rows(rg, d), 20); });
-      return { label: label, start: isoDay(rg.start), end_exclusive: isoDay(rg.end), totals: metrics(totals(rg)),
+      var out = { label: label, start: isoDay(rg.start), end_exclusive: isoDay(rg.end), totals: metrics(totals(rg)),
         by_group_top20: by, premium_by_user_top20: named(rows(rg, 'premium'), 20),
         zero_cost_models: zeroModels(rg).map(function (z) { return z.key; }) };
+      if (hasUserModel) {
+        out.user_models_top40 = userModelRows(rg).slice(0, 40).map(function (r) {
+          var m = metrics(r); m.user = r.user; m.model = r.model; return m;
+        });
+      }
+      return out;
     }
     var perDay = Object.create(null), perMonth = Object.create(null);
     daily.forEach(function (r) {
@@ -1492,7 +1821,7 @@ var syncRangeControls = function () {};
       'About the data:',
       '- Source: the LiteLLM proxy’s daily spend tables. Amounts are USD as LiteLLM calculates them, not the invoice. Dates are UTC days and ranges are [start, end).',
       '- generated_at is when the data was pulled; that day is partial. data_starts is the first day the page holds.',
-      '- selected is the date range the viewer picked; comparison is the period of the same length just before it (the previous month for a month), or null when the data does not reach back that far. Each has totals, by_group_top20.<user|team|key|model|provider> (the 20 biggest rows by spend, so they may not add up to totals), premium_by_user_top20 and zero_cost_models.',
+      '- selected is the date range the viewer picked; comparison is the period of the same length just before it (the previous month for a month), or null when the data does not reach back that far. Each has totals, by_group_top20.<user|team|key|model|provider> (the 20 biggest rows by spend, so they may not add up to totals), premium_by_user_top20' + (hasUserModel ? ', user_models_top40 (the 40 biggest user-and-model pairs by spend)' : '') + ' and zero_cost_models.',
       '- Rows carry usd, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens and requests. input_tokens already includes cache reads and writes. Fresh input = input − cache read − cache write. Cache-read share = cache read ÷ input.',
       '- premium_by_user_top20 is per-user traffic on the premium models (' + PREMIUM.label + ', models matching /' + PREMIUM.re.source + '/i). A low cache-read share there usually means a tool that calls the model through an OpenAI-compatible endpoint (for example GitHub Copilot), which skips prompt caching.',
       '- daily_in_selected has one row per UTC day in the selected range with spend per model; monthly_all_data has one row per month of all the data. Excluded API keys (by default LiteLLM health checks) are left out everywhere. "(no tokens or cost)" rows are requests, mostly failed ones, with no tokens or cost. "(no team)" is spend whose key has no team.',

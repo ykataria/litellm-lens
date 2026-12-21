@@ -14,16 +14,16 @@ One page, top to bottom (numbers invented):
 
 ```text
 LLM spend                                   Data as of 2026-11-29 06:00 UTC
-Showing 30 Oct – 28 Nov 2026 (UTC), to date
+Showing 1 Nov – 29 Nov 2026 (UTC), to date
 
 [This month | Last month | 7 days | 30 days | 90 days | All]  From [  ] To [  ]
-                                         Compared with 30 Sept – 29 Oct 2026
+                                           Compared with 1 Oct – 31 Oct 2026
 
 [!] 1 of 4 checks need attention: caching off for 1 person
 
 Summary
-  $1,234.56 spent in the last 30 days across 41,200 requests, 8% above ...
-  Top insights: Trend · Drivers · Savings · Caching · Models
+  $1,234.56 spent so far in November, on pace for $1,310.20, 6% above ...
+  Top insights: Trend · Drivers · Users · Movers · Models · Savings · Caching · Rhythm
   Suggestions:  Turn on prompt caching for sam · Use Opus less · ...
 
 Ask about this data          (works when the page is opened on claude.ai)

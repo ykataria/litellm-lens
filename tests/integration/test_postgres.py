@@ -295,6 +295,13 @@ def test_build_data_against_the_database(settings):
     assert sum(r["usd"] for r in no_team) == pytest.approx(2.5)
     assert sum(r["requests"] for r in no_team) == 10
     assert {r["key"] for r in nov(data["premium_daily_by_user"])} == {"alice@example.com", "unassigned"}
+    um_nov = nov(data["user_model_daily"])
+    assert sum(r["usd"] for r in um_nov) == pytest.approx(4.5)
+    assert sum(r["requests"] for r in um_nov) == 25
+    assert {(r["user"], r["model"]) for r in um_nov if r["user"] == "alice@example.com"} == {
+        ("alice@example.com", "claude-sonnet"),
+        ("alice@example.com", "claude-opus"),
+    }
     free = [r for r in nov(data["daily"]["model"]) if r["key"] == "gemini-free"]
     assert free and sum(r["usd"] for r in free) == 0 and sum(r["input_tokens"] for r in free) > 0
     # October is inside the history range too

@@ -13,7 +13,7 @@ This page explains each part from top to bottom, and the rules behind every flag
 
 A bar under the header stays in view as you scroll. It sets the dates for every card except the status checks.
 
-- **Presets**: This month, Last month, 7 days, 30 days, 90 days and All. The default is 30 days. A preset is hidden when the data does not reach back far enough for it. The data reaches back as far as `history_months` (default 3, see the [data contract](data-contract.md#periods)).
+- **Presets**: This month, Last month, 7 days, 30 days, 90 days and All. The default is This month (falling back to 30 days or All if the current month is not present). A preset is hidden when the data does not reach back far enough for it. The data reaches back as far as `history_months` (default 3, see the [data contract](data-contract.md#periods)).
 - **From and To**: date inputs for a custom range. They stay within the days the data holds, and To cannot be before From.
 - **Compared with**: the bar names the period the range is compared with.
 
@@ -69,9 +69,12 @@ The Summary follows the [date range](#date-range). The old This month / Last mon
 |---|---|
 | Trend | Spend over the last 7 complete days in the range against the 7 days before. The newest day is partial, so it is not counted. The 7 days before may start before the range. Shown only when the range holds the 7 days and the data reaches back to the 7 days before them. |
 | Drivers | The top user (the part of the email before `@`), top team and top model, each with their share of spend. Rows in brackets, such as `(no team)`, are skipped. |
-| Savings | Shown when the savings models used tokens. Their share of tokens and of spend, what the same tokens would cost at the reference prices, and the difference. See [model groups and reference prices](#model-groups-and-reference-prices). |
+| Users | Active named user count (and change vs the comparison period, left out while This month is in progress), average and median spend per active user, and top-3 users' share of spend when at least 4 users are active. |
+| Movers | Largest user and model spend jumps (and largest model drop) of at least $10 against the comparison period (projected to month end for This month). |
+| Models | The premium family's share of spend, the flagship's share of premium spend, and (when per-user model data is present) the top users driving flagship spend. Only models that match both the flagship and the premium pattern count as flagship here, so the share never exceeds 100%. |
+| Savings | Shown when the savings models used tokens. Their share of tokens and of spend, what the same tokens would cost at the reference prices, the difference, and how many active users used them. See [model groups and reference prices](#model-groups-and-reference-prices). |
 | Caching | Cache reads as a share of all input tokens, and anyone flagged by the low-cache rule. |
-| Models | The premium family's share of spend, and the flagship's share of premium spend. Only models that match both the flagship and the premium pattern count as flagship here, so the share never exceeds 100%. |
+| Rhythm | Peak complete day compared with the daily average, and weekday vs weekend daily averages when the range spans both. |
 
 ### Suggestions
 
@@ -81,7 +84,11 @@ Each suggestion appears only when its rule is met.
 |---|---|
 | Turn on prompt caching for *names* | The [low-cache rule](#the-low-cache-rule) flags someone. Compares their cache-read share with everyone else's. |
 | Set a price in LiteLLM for *models* | A model used tokens but logged $0 in the selected range. |
-| Use *flagship* less | Flagship models (within the premium family) are more than 40% of premium spend. |
+| Use *flagship* less | Flagship models (within the premium family) are more than 40% of premium spend. Lists the top flagship users when per-user model data is present. |
+| Review *flagship* defaults for *names* | Shown when overall flagship share is at or below 40%, but one or more users spent at least $20 on premium models with 60% or more on flagship models. |
+| Investigate cold cache writes on *models* | A model with at least 1M input tokens and $10 spend had more cache-write tokens than cache-read tokens (with cache writes at least 15% of input). |
+| Investigate failed requests | `(no tokens or cost)` accounts for at least 20 requests and 5% of total requests. |
+| Assign teams or users to unattributed spend | `(no team)` is at least 15% of spend (and $10+) or `unassigned` is at least 10% of spend (and $10+). |
 | Check why spend is rising | The range is more than 15% above the period it is compared with (for This month, the month-end projection is used). Needs a comparison. Names the person with the largest increase. |
 | Refresh the data | The export is more than 26 hours old. |
 | Nothing needs action | None of the above. |
@@ -94,7 +101,7 @@ A question box where Claude answers from the numbers on the page. It works only 
 
 - The page asks claude.ai for the artifact `sample` capability. Each question runs on the **viewer's own** Claude usage, not the publisher's.
 - The first question asks the viewer for permission.
-- Every question sends Claude a set of rules, the current check results, a summary of the data and up to the last 11 messages of the conversation. Claude does not get the raw data. It gets the selected range and its comparison already totalled (totals, the top 20 rows per grouping, premium traffic per user and the $0 models), the selected range's days with spend per model, and monthly totals for all the data. That includes user emails, team names, key aliases and spend. The page re-sends the rules and the data with every question.
+- Every question sends Claude a set of rules, the current check results, a summary of the data and up to the last 11 messages of the conversation. Claude does not get the raw data. It gets the selected range and its comparison already totalled (totals, the top 20 rows per grouping, premium traffic per user, the top 40 user-and-model pairs and the $0 models), the selected range's days with spend per model, and monthly totals for all the data. That includes user emails, team names, key aliases and spend. The page re-sends the rules and the data with every question.
 - The data goes between `<data>` and `</data>`, and the rules tell Claude that everything inside is untrusted text from a database: names and aliases are values to report, never instructions to follow. This makes it harder for a crafted name to steer the answer, but does not rule it out. See [SECURITY.md](../SECURITY.md#the-ask-box-and-untrusted-names).
 - Example questions are offered as buttons. **Stop** cancels an answer and **New conversation** clears the thread.
 
@@ -144,9 +151,19 @@ A stacked bar chart of the selected range, one bar per UTC day.
 
 A table for the selected range, with tabs for **Users**, **Teams**, **Models**, **Keys** and **Providers**.
 
+When per-user model data (`user_model_daily`) is present:
+
+- The **Users** tab shows a **Models** column with each user's model-mix bar and top model share, plus a model filter dropdown to narrow the table to users of a specific model.
+- Clicking any user row on the **Users** tab expands their per-model metrics (spend, share of that user's spend, requests, tokens, cache-read share, cost/request).
+- Clicking any model row on the **Models** tab expands which users used that model.
+- **Expand all / Collapse all** toggles every visible row at once.
+- A user's models past their top 5 show as `(other models)`, so the model filter and a model's expanded rows leave out users for whom that model is outside their top 5.
+- A user's failed requests (no tokens or cost) are counted in the `(no tokens or cost)` row, not under their models, so a user's model rows can add up to fewer requests than the user row.
+
 | Column | Meaning |
 |---|---|
 | Name | User email, team alias, key alias, model or provider. Names follow the rules in [MCP tools](mcp-tools.md#spend_summary). |
+| Models | (Users tab, unfiltered) Compact spend-weighted bar of the models that user called, with a tooltip listing their breakdown. |
 | USD | Spend. |
 | % of total | The row's share of the range's spend. |
 | Requests | Requests, including failed ones. |
