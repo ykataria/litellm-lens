@@ -12,7 +12,15 @@ METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "ou
 
 
 def assert_contract(data: dict) -> None:
-    assert set(data) >= {"version", "generated_at", "meta", "periods", "daily", "premium_daily_by_user"}
+    assert set(data) >= {
+        "version",
+        "generated_at",
+        "meta",
+        "periods",
+        "daily",
+        "premium_daily_by_user",
+        "user_model_daily",
+    }
     assert data["version"] == DATA_VERSION
     datetime.strptime(data["generated_at"], "%Y-%m-%dT%H:%M:%SZ")
 
@@ -35,3 +43,9 @@ def assert_contract(data: dict) -> None:
             date.fromisoformat(row["day"])
             assert start <= row["day"] < end
         assert [r["day"] for r in rows] == sorted(r["day"] for r in rows)
+
+    for row in data["user_model_daily"]:
+        assert set(row) >= {"day", "user", "model", *METRICS}
+        date.fromisoformat(row["day"])
+        assert start <= row["day"] < end
+    assert [r["day"] for r in data["user_model_daily"]] == sorted(r["day"] for r in data["user_model_daily"])

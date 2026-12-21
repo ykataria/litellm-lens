@@ -25,6 +25,8 @@ from litellm_lens.db import snapshot
 DATA_VERSION = 2
 NO_TOKENS_ROW = "(no tokens or cost)"
 NO_TEAM_ROW = "(no team)"
+OTHER_MODELS_ROW = "(other models)"
+USER_MODEL_TOP = 5  # models kept per user in user_model_daily; the rest fold into OTHER_MODELS_ROW
 METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "requests")
 _BLOCK = re.compile(r'(<script type="application/json" id="spend-data">)(.*?)(</script>)', re.S)
 _HEAD_END = "</style>"
@@ -52,8 +54,9 @@ def tidy(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Round floats, trim names, and fold rows with no spend and no tokens.
 
     Such rows are mostly failed requests (an unknown key or model name). Rows with a
-    ``key`` are folded into one ``(no tokens or cost)`` row (one per ``day`` for daily
-    rows), so every total stays exact; rows without a ``key`` are dropped.
+    ``key`` (or ``user`` and ``model``) are folded into one ``(no tokens or cost)`` row
+    (one per ``day`` for daily rows), so every total stays exact; other rows without a
+    ``key`` are dropped.
     """
     keep, empty = [], []
     for r in rows:
@@ -61,12 +64,16 @@ def tidy(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             k: round(v, 6) if isinstance(v, float) else v.strip() if isinstance(v, str) else v for k, v in r.items()
         }
         (keep if clean.get("usd") or clean.get("input_tokens") or clean.get("output_tokens") else empty).append(clean)
-    if empty and "key" in empty[0]:
+    if empty and ("key" in empty[0] or ("user" in empty[0] and "model" in empty[0])):
+        is_pair = "key" not in empty[0]
         folded: dict[Any, dict[str, Any]] = {}
         for r in empty:
             acc = folded.get(r.get("day"))
             if acc is None:
-                acc = folded[r.get("day")] = {**dict.fromkeys(r, 0), "key": NO_TOKENS_ROW}
+                if is_pair:
+                    acc = folded[r.get("day")] = {**dict.fromkeys(r, 0), "user": NO_TOKENS_ROW, "model": NO_TOKENS_ROW}
+                else:
+                    acc = folded[r.get("day")] = {**dict.fromkeys(r, 0), "key": NO_TOKENS_ROW}
                 if "day" in r:
                     acc["day"] = r["day"]
             acc["requests"] += r.get("requests") or 0
@@ -99,6 +106,33 @@ def add_no_team(users: list[dict[str, Any]], teams: list[dict[str, Any]]) -> lis
         if gap["usd"] > 5e-7 or any(gap[m] > 0 for m in METRICS if m != "usd"):
             gaps.append({"day": day, "key": NO_TEAM_ROW, **{m: round(max(v, 0), 6) for m, v in gap.items()}})
     return sorted([*teams, *gaps], key=lambda r: (r["day"], -(r.get("usd") or 0)))
+
+
+def cap_models(rows: list[dict[str, Any]], top: int = USER_MODEL_TOP) -> list[dict[str, Any]]:
+    """Keep each user's ``top`` models by spend over all ``rows``; fold the rest into ``(other models)``.
+
+    Rows grow with users x models x days, so this bounds them at ``top + 1`` per user and
+    day. Folded rows are summed per day and user, so every user's totals stay exact.
+    """
+    spend: dict[str, dict[str, float]] = {}
+    for r in rows:
+        by_model = spend.setdefault(r["user"], {})
+        by_model[r["model"]] = by_model.get(r["model"], 0) + (r.get("usd") or 0)
+    kept = {u: set(sorted(m, key=lambda k: (-m[k], k))[:top]) for u, m in spend.items()}
+    out, other = [], {}
+    for r in rows:
+        if r["model"] in kept[r["user"]]:
+            out.append(r)
+            continue
+        acc = other.get((r["day"], r["user"]))
+        if acc is None:
+            acc = other[(r["day"], r["user"])] = {"day": r["day"], "user": r["user"], "model": OTHER_MODELS_ROW}
+            acc.update(dict.fromkeys(METRICS, 0))
+        for m in METRICS:
+            acc[m] += r.get(m) or 0
+    for acc in other.values():
+        acc["usd"] = round(acc["usd"], 6)
+    return sorted([*out, *other.values()], key=lambda r: (r["day"], -(r.get("usd") or 0), r["user"], r["model"]))
 
 
 def meta(settings: Settings) -> dict[str, Any]:
@@ -140,6 +174,7 @@ def build_data(settings: Settings, now: datetime | None = None) -> dict[str, Any
         # Per-user premium traffic only: a cheap model with automatic caching can hide a
         # user's uncached premium calls in their overall numbers.
         premium = tidy(queries.spend_by_day(settings, start, end, "user", settings.premium.pattern, conn=conn))
+        user_model = cap_models(tidy(queries.spend_by_day_user_model(settings, start, end, conn=conn)))
     daily["team"] = add_no_team(daily["user"], daily["team"])
     return {
         "version": DATA_VERSION,
@@ -148,6 +183,7 @@ def build_data(settings: Settings, now: datetime | None = None) -> dict[str, Any
         "periods": {k: {"start": a.isoformat(), "end": b.isoformat()} for k, (a, b) in p.items()},
         "daily": daily,
         "premium_daily_by_user": premium,
+        "user_model_daily": user_model,
     }
 
 

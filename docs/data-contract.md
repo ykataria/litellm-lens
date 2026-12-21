@@ -14,6 +14,7 @@ Use it if you want to feed the dashboard from another source, or read `data.json
 | `periods` | object | The date ranges. See [periods](#periods). |
 | `daily` | object | One row per UTC day and group, for five groupings. See [daily](#daily). |
 | `premium_daily_by_user` | array | The same rows per user, on premium models only. See [premium_daily_by_user](#premium_daily_by_user). |
+| `user_model_daily` | array | Optional. One row per UTC day, user and model. See [user_model_daily](#user_model_daily). |
 
 ## `meta`
 
@@ -72,13 +73,17 @@ Rows are sorted by `day`, then by `usd`, highest first. Days with no traffic hav
 
 An array of rows in the same form as `daily.user`, but counting only models whose name matches the premium pattern. The dashboard's caching check uses them, because a cheap model with automatic caching can hide a user's uncached premium calls in their overall numbers.
 
+## `user_model_daily`
+
+An array of rows `{ "day": "YYYY-MM-DD", "user": string, "model": string, ...metric fields }`: one row per UTC day, user and model, covering `periods.history`. `user` uses the exact same display-name and duplicate-ID disambiguation rules as `daily.user`, and `model` matches `daily.model`. The dashboard uses it for expandable user-by-model and model-by-user breakdowns, the Users tab model-mix bar and model filter, flagship-driver insights, and the Ask box. Each user keeps their 5 models with the most spend over `periods.history`; the rest are summed per day into one row with `"model": "(other models)"`, so every user's totals stay exact and the array stays at most 6 rows per user and day. It is optional: older data files without it continue to render without the per-user model breakdown.
+
 ## Cleaning rules
 
-The export cleans every row of `daily` and `premium_daily_by_user` (`tidy` in `export.py`):
+The export cleans every row of `daily`, `premium_daily_by_user` and `user_model_daily` (`tidy` in `export.py`, then `cap_models` for `user_model_daily`):
 
 - Numbers with decimals are rounded to 6 places.
 - Text values have surrounding spaces trimmed.
-- A row with no spend, no input tokens and no output tokens is mostly failed requests (for example an unknown key or model name). All such rows of one day, in one grouping, are folded into one row with `"key": "(no tokens or cost)"`, zero tokens and spend, and the sum of their `requests`. Totals stay exact. This applies to every grouping, including `model`.
+- A row with no spend, no input tokens and no output tokens is mostly failed requests (for example an unknown key or model name). All such rows of one day, in one grouping, are folded into one row with `"key": "(no tokens or cost)"` (or `"user": "(no tokens or cost)"` and `"model": "(no tokens or cost)"` in `user_model_daily`), zero tokens and spend, and the sum of their `requests`. Totals stay exact. This applies to every grouping, including `model`.
 - A row without a `key` is dropped. The export does not produce any.
 - After cleaning, the `(no team)` rows are added to `daily.team` (see [daily](#daily)).
 
@@ -140,6 +145,9 @@ A cut-down document with invented values:
   },
   "premium_daily_by_user": [
     { "day": "2026-11-28", "key": "ana@example.com", "usd": 4.2, "input_tokens": 3400000, "cache_read_tokens": 3000000, "cache_write_tokens": 210000, "output_tokens": 31000, "requests": 28 }
+  ],
+  "user_model_daily": [
+    { "day": "2026-11-28", "user": "ana@example.com", "model": "claude-sonnet-5-5", "usd": 4.2, "input_tokens": 3400000, "cache_read_tokens": 3000000, "cache_write_tokens": 210000, "output_tokens": 31000, "requests": 28 }
   ]
 }
 ```

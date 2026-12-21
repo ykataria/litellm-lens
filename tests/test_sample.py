@@ -8,7 +8,7 @@ import pytest
 from contract import METRICS, assert_contract
 
 from litellm_lens.config import Settings
-from litellm_lens.export import NO_TEAM_ROW, to_json
+from litellm_lens.export import NO_TEAM_ROW, OTHER_MODELS_ROW, USER_MODEL_TOP, to_json
 from litellm_lens.queries import GROUP_BY
 from litellm_lens.sample import MODELS, USERS, build_sample
 
@@ -124,6 +124,39 @@ def test_names_are_invented(data):
     emails = {r["key"] for r in data["daily"]["user"] if "@" in r["key"]}
     assert emails
     assert all(e.endswith("@example.com") for e in emails)
+
+
+@pytest.mark.parametrize("rng", RANGES)
+def test_user_model_daily_matches_users_and_models(data, rng):
+    um = within(data["user_model_daily"], rng)
+    slots = [(r["day"], r["user"], r["model"]) for r in um]
+    assert len(slots) == len(set(slots))
+
+    by_user = {}
+    by_model = {}
+    for r in um:
+        for bucket, k in ((by_user, r["user"]), (by_model, r["model"])):
+            acc = bucket.setdefault(k, dict.fromkeys(METRICS, 0))
+            for m in METRICS:
+                acc[m] += r[m]
+
+    users = by_key(within(data["daily"]["user"], rng))
+    models = by_key(within(data["daily"]["model"], rng))
+    assert by_user.keys() == users.keys()
+    for k, u in users.items():
+        assert by_user[k]["usd"] == pytest.approx(u["usd"], abs=1e-4)
+        assert by_user[k]["requests"] == u["requests"]
+    # Models past each user's top USER_MODEL_TOP fold into one row, so per model it is at most the total.
+    assert by_model.keys() - {OTHER_MODELS_ROW} <= models.keys()
+    for k, m in by_model.items():
+        if k != OTHER_MODELS_ROW:
+            assert m["usd"] <= models[k]["usd"] + 1e-4
+            assert m["requests"] <= models[k]["requests"]
+    assert sum(m["requests"] for m in by_model.values()) == sum(m["requests"] for m in models.values())
+    per_user = {}
+    for r in um:
+        per_user.setdefault(r["user"], set()).add(r["model"])
+    assert all(len(ms - {OTHER_MODELS_ROW}) <= USER_MODEL_TOP for ms in per_user.values())
 
 
 @pytest.mark.parametrize("rng", RANGES)

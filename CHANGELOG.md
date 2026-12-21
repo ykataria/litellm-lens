@@ -11,11 +11,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Date range picker on the dashboard: presets (this month, last month, 7, 30 and 90 days, all) and From/To dates. Every card follows the range and compares it with the period just before it (the previous month for a month).
 - `LITELLM_LENS_HISTORY_MONTHS` (default 3, up to 24): how many months before the current one the dashboard export covers.
 - `spend_by_day` query: spend per UTC day and user, team, key, model or provider.
+- `spend_by_day_user_model` query and an optional `user_model_daily` array in the dashboard data: spend per UTC day, user and model. Each user keeps their top 5 models by spend; the rest are grouped as `(other models)`. Older data files without it still render.
+- Dashboard breakdown: a Models column on the Users tab (spend-weighted model mix), a model filter, and expandable rows (a user's models on Users, a model's users on Models) with Expand all / Collapse all.
+- Summary insights: Users (active users, average and median spend, top-3 share), Movers (biggest user and model changes against the comparison period) and Rhythm (peak day, weekday against weekend). Models and Savings name the top flagship users and how many users use the savings models.
+- Suggestions: Review flagship defaults (one person at 60% or more flagship), cold cache writes, failed requests, and unattributed spend. Use flagship less names the top flagship users.
+- The Ask box gets the top 40 user-and-model pairs, and an example question about flagship spend by user.
 
 ### Changed
 
 - Dashboard data is now version 2: one row per day for every grouping (`daily.<grouping>`) and per-user premium traffic (`premium_daily_by_user`), over the history range. `summary`, `premium_by_user` and `zero_cost_models` are gone; the page totals any range itself. A version 1 `data.json` shows an error asking for a new export.
-- The dashboard opens on the last 30 days instead of the current month. Status checks look at the last 30 days.
+- The dashboard opens on This month (the last 30 days when the data holds no day of the current month). Status checks look at the last 30 days.
 - The Ask box sends Claude totals for the selected range and its comparison, not the whole data file.
 
 ## [0.1.0] - 2026-11-29
