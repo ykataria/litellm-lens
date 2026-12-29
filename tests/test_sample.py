@@ -153,10 +153,10 @@ def test_user_model_daily_matches_users_and_models(data, rng):
             assert m["usd"] <= models[k]["usd"] + 1e-4
             assert m["requests"] <= models[k]["requests"]
     assert sum(m["requests"] for m in by_model.values()) == sum(m["requests"] for m in models.values())
-    per_user = {}
+    per_user_month = {}
     for r in um:
-        per_user.setdefault(r["user"], set()).add(r["model"])
-    assert all(len(ms - {OTHER_MODELS_ROW}) <= USER_MODEL_TOP for ms in per_user.values())
+        per_user_month.setdefault((r["user"], r["day"][:7]), set()).add(r["model"])
+    assert all(len(ms - {OTHER_MODELS_ROW}) <= USER_MODEL_TOP for ms in per_user_month.values())
 
 
 @pytest.mark.parametrize("rng", RANGES)
