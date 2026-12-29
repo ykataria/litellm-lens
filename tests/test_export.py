@@ -144,6 +144,34 @@ def test_cap_models_keeps_top_models_per_user_and_folds_the_rest():
     ]
 
 
+def test_cap_models_ranks_per_month_so_new_models_are_kept():
+    def row(day, user, model, usd, inp=0, requests=1):
+        return {
+            "day": day,
+            "user": user,
+            "model": model,
+            **dict.fromkeys(export.METRICS, 0),
+            "usd": usd,
+            "input_tokens": inp,
+            "requests": requests,
+        }
+
+    rows = [
+        # Retired high-spend models in October
+        row("2026-10-05", "a", "old-1", 100.0),
+        row("2026-10-05", "a", "old-2", 80.0),
+        row("2026-10-05", "a", "old-3", 50.0),
+        # Newly enabled models in November (including an unpriced model with tokens)
+        row("2026-11-28", "a", "new-sonnet", 4.0, inp=1000),
+        row("2026-11-28", "a", "new-unpriced", 0.0, inp=5000),
+    ]
+    out = export.cap_models(rows, top=2)
+    nov = [(r["model"], r["usd"], r["input_tokens"]) for r in out if r["day"].startswith("2026-11")]
+    assert nov == [("new-sonnet", 4.0, 1000), ("new-unpriced", 0.0, 5000)]
+    oct_models = {r["model"] for r in out if r["day"].startswith("2026-10")}
+    assert oct_models == {"old-1", "old-2", export.OTHER_MODELS_ROW}
+
+
 def test_tidy_folds_failed_user_model_rows_per_day():
     rows = [
         {

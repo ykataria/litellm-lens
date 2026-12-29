@@ -16,6 +16,7 @@
   --control: #ececee;
 
   --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+  --s7: #0097a7; --s8: #d63031; --s9: #9b59b6; --s10: #7f8c2c;
   --other: #a3a3a3;
 
   --cache-read: #6a4ce2;  --on-cache-read: #ffffff;
@@ -35,6 +36,7 @@
     --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, 0.10);
     --wash: rgba(255, 255, 255, 0.06); --control: #2a2a2a;
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+    --s7: #26c6da; --s8: #ff6b6b; --s9: #c084fc; --s10: #a3be4c;
     --other: #6e6e6e;
     --cache-read: #9887ef;  --on-cache-read: #0b0b0b;
     --cache-write: #5a45c4; --on-cache-write: #ffffff;
@@ -49,6 +51,7 @@
   --grid: #303030; --axis: #474747; --line: rgba(255, 255, 255, 0.10);
   --wash: rgba(255, 255, 255, 0.06); --control: #2a2a2a;
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+  --s7: #26c6da; --s8: #ff6b6b; --s9: #c084fc; --s10: #a3be4c;
   --other: #6e6e6e;
   --cache-read: #9887ef;  --on-cache-read: #0b0b0b;
   --cache-write: #5a45c4; --on-cache-write: #ffffff;
@@ -462,8 +465,8 @@ null
 
 var DAY = 86400000;
 var NS = 'http://www.w3.org/2000/svg';
-var MAX_SLOTS = 6;      // named model colours; the rest fold into "Other"
-var MIN_SHARE = 0.01;   // a model below 1% of both spend and tokens is "small"
+var MAX_SLOTS = 10;     // named model colours per range; extra/tiny models fold into "Other"
+var MIN_SHARE = 0.01;   // when more than MAX_SLOTS models are active, those below 1% of spend and tokens fold into "Other"
 var TOP_N = 10;
 
 /* ---------- tiny DOM helpers (text is always inserted as text, never as HTML) ---------- */
@@ -751,30 +754,26 @@ function presetOk(preset) {
 var R = makeRange(presetOk('this_month') ? 'this_month' : (presetOk('last30') ? 'last30' : 'all'));
 var CHECK = span(Math.max(MIN_DAY, MAX_END - 30 * DAY), MAX_END); // health checks always look at the last 30 days
 
-/* ---------- one colour per model, used everywhere on the page ---------- */
+/* ---------- one colour per model, assigned dynamically for the selected range ---------- */
 var modelColor = {}, slotModels = [], smallModels = [];
-(function () {
-  var agg = Object.create(null);
-  daily.forEach(function (r) {
-    if (r.key.charAt(0) === '(') return; // "(no tokens or cost)" is not a model
-    var m = agg[r.key] || (agg[r.key] = { name: r.key, usd: 0, tok: 0 });
-    m.usd += r.usd; m.tok += r.tok;
-  });
-  var list = Object.keys(agg).map(function (name) { return agg[name]; });
+function assignModelColors(rg) {
+  modelColor = Object.create(null); slotModels = []; smallModels = [];
+  var list = rows(rg, 'model').filter(function (r) { return r.key.charAt(0) !== '(' && (r.usd > 0 || r.tok > 0); });
   var tu = 0, tt = 0;
   list.forEach(function (m) { tu += m.usd; tt += m.tok; });
-  list.sort(function (a, b) { return b.usd - a.usd || b.tok - a.tok || (a.name < b.name ? -1 : 1); });
+  list.sort(function (a, b) { return b.usd - a.usd || b.tok - a.tok || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0); });
+  var fitAll = list.length <= MAX_SLOTS;
   list.forEach(function (m) {
-    var big = (tu > 0 && m.usd / tu >= MIN_SHARE) || (tt > 0 && m.tok / tt >= MIN_SHARE);
+    var big = fitAll || (tu > 0 && m.usd / tu >= MIN_SHARE) || (tt > 0 && m.tok / tt >= MIN_SHARE);
     if (big && slotModels.length < MAX_SLOTS) {
-      slotModels.push(m.name);
-      modelColor[m.name] = 'var(--s' + slotModels.length + ')';
+      slotModels.push(m.key);
+      modelColor[m.key] = 'var(--s' + slotModels.length + ')';
     } else {
-      smallModels.push(m.name);
-      modelColor[m.name] = 'var(--other)';
+      smallModels.push(m.key);
+      modelColor[m.key] = 'var(--other)';
     }
   });
-})();
+}
 function swatch(name) { return h('span', { class: 'sw', style: '--c:' + (modelColor[name] || 'var(--other)') }); }
 
 /* ---------- tooltip (hover and keyboard focus) ---------- */
@@ -812,7 +811,7 @@ var TIPS = {
   proj: 'Month-end projection = spend so far ÷ days elapsed × days in month. Days elapsed is counted from the data timestamp, so today counts as a partial day.',
   fair: 'Last month is a full month and this month is partial, so the month-end projection is compared with last month’s total, not spend so far.',
   pct: 'This row’s USD as a share of the total for the selected period.',
-  mix: 'Models used by this person in the selected range, weighted by spend. Click a user row to expand per-model metrics. Models past their top 5 are grouped as (other models), and failed requests with no tokens or cost are counted under (no tokens or cost), so the model rows can show fewer requests than the user row.'
+  mix: 'Models used by this person in the selected range, weighted by spend. Click a user row to expand per-model metrics. Models past their top 10 in a month are grouped as (other models), and failed requests with no tokens or cost are counted under (no tokens or cost), so the model rows can show fewer requests than the user row.'
 };
 function def(label, tipKey) { return h('span', { class: 'def', tabindex: '0', 'data-tip': TIPS[tipKey], text: label }); }
 
@@ -995,7 +994,7 @@ function drawLegend() {
   series.forEach(function (s) {
     var item = h('span', { class: 'item' }, h('span', { class: 'sw', style: '--c:' + s.color }),
       s.other ? 'Other (' + s.members.length + (s.members.length === 1 ? ' model)' : ' models)') : s.name);
-    if (s.other) { item.setAttribute('data-tip', 'Grouped as Other: ' + s.members.join(', ') + '. These are under 1% of spend and tokens, or fall outside the ' + MAX_SLOTS + ' largest models.'); item.setAttribute('tabindex', '0'); item.classList.add('def'); }
+    if (s.other) { item.setAttribute('data-tip', 'Grouped as Other: ' + s.members.join(', ') + '. These are under 1% of spend and tokens in this range, or fall outside the ' + MAX_SLOTS + ' largest models.'); item.setAttribute('tabindex', '0'); item.classList.add('def'); }
     host.appendChild(item);
   });
   if (todayIdx >= 0 && series.length) host.appendChild(h('span', { class: 'item' }, h('span', { class: 'sw faded', style: '--c:var(--ink-2)' }), 'Faded bar: ' + dfDay.format(days[todayIdx]) + ', partial day'));
@@ -1718,6 +1717,7 @@ function setRange(r) {
   renderAll();
 }
 function renderAll() {
+  assignModelColors(R.cur);
   renderRange(); renderZeroNotice(); renderKpis(); renderSummary();
   buildChart(); renderDaily(); renderBreakdown(); renderCache();
   syncRangeControls();

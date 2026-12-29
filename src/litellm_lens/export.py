@@ -26,7 +26,7 @@ DATA_VERSION = 2
 NO_TOKENS_ROW = "(no tokens or cost)"
 NO_TEAM_ROW = "(no team)"
 OTHER_MODELS_ROW = "(other models)"
-USER_MODEL_TOP = 5  # models kept per user in user_model_daily; the rest fold into OTHER_MODELS_ROW
+USER_MODEL_TOP = 10  # models kept per user and month in user_model_daily; the rest fold into OTHER_MODELS_ROW
 METRICS = ("usd", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens", "requests")
 _BLOCK = re.compile(r'(<script type="application/json" id="spend-data">)(.*?)(</script>)', re.S)
 _HEAD_END = "</style>"
@@ -109,19 +109,25 @@ def add_no_team(users: list[dict[str, Any]], teams: list[dict[str, Any]]) -> lis
 
 
 def cap_models(rows: list[dict[str, Any]], top: int = USER_MODEL_TOP) -> list[dict[str, Any]]:
-    """Keep each user's ``top`` models by spend over all ``rows``; fold the rest into ``(other models)``.
+    """Keep each user's ``top`` models per month by spend (then tokens); fold the rest into ``(other models)``.
 
-    Rows grow with users x models x days, so this bounds them at ``top + 1`` per user and
-    day. Folded rows are summed per day and user, so every user's totals stay exact.
+    Ranking per month ensures newly enabled models are not crowded out by retired models
+    from earlier months, while still bounding rows at ``top + 1`` per user and day.
+    Folded rows are summed per day and user, so every user's totals stay exact.
     """
-    spend: dict[str, dict[str, float]] = {}
+    totals: dict[tuple[str, str], dict[str, list[float]]] = {}
     for r in rows:
-        by_model = spend.setdefault(r["user"], {})
-        by_model[r["model"]] = by_model.get(r["model"], 0) + (r.get("usd") or 0)
-    kept = {u: set(sorted(m, key=lambda k: (-m[k], k))[:top]) for u, m in spend.items()}
+        month = r["day"][:7]
+        by_model = totals.setdefault((r["user"], month), {})
+        acc = by_model.get(r["model"])
+        if acc is None:
+            acc = by_model[r["model"]] = [0.0, 0.0]
+        acc[0] += r.get("usd") or 0
+        acc[1] += (r.get("input_tokens") or 0) + (r.get("output_tokens") or 0)
+    kept = {um: set(sorted(m, key=lambda k: (-m[k][0], -m[k][1], k))[:top]) for um, m in totals.items()}
     out, other = [], {}
     for r in rows:
-        if r["model"] in kept[r["user"]]:
+        if r["model"] in kept[(r["user"], r["day"][:7])]:
             out.append(r)
             continue
         acc = other.get((r["day"], r["user"]))

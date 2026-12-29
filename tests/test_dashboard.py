@@ -265,3 +265,65 @@ def test_headless_new_suggestions_stay_quiet_on_the_sample(tmp_path, clean_env):
     text = suggestions(render_dom(chrome, tmp_path, clean_env, data))
     for title in NEW_SUGGESTIONS:
         assert title not in text, text
+
+
+def test_headless_dynamic_model_slots_recognize_new_models(tmp_path, clean_env):
+    """Newly enabled models get named chart slots in the selected range instead of hiding in Other."""
+    chrome = find_chrome()
+    if not chrome:
+        pytest.skip("no chrome-headless-shell found (or set LITELLM_LENS_CHROME)")
+    data = build_sample(now=datetime(2026, 11, 20, 12, tzinfo=timezone.utc))
+    # Add 10 high-spend retired models in August so they would saturate any static full-history slot cap.
+    for i in range(1, 11):
+        data["daily"]["model"].append(
+            {
+                "day": "2026-08-15",
+                "key": f"retired-model-{i}",
+                **dict.fromkeys(export.METRICS, 0),
+                "usd": 500.0 + i,
+                "input_tokens": 5_000_000,
+                "output_tokens": 100_000,
+                "requests": 100,
+            }
+        )
+    # Add two newly enabled models in November, including one with tiny initial spend.
+    data["daily"]["model"].extend(
+        [
+            {
+                "day": "2026-11-19",
+                "key": "claude-sonnet-5-6",
+                **dict.fromkeys(export.METRICS, 0),
+                "usd": 45.0,
+                "input_tokens": 1_000_000,
+                "output_tokens": 50_000,
+                "requests": 50,
+            },
+            {
+                "day": "2026-11-19",
+                "key": "claude-opus-5-6",
+                **dict.fromkeys(export.METRICS, 0),
+                "usd": 0.25,
+                "input_tokens": 10_000,
+                "output_tokens": 500,
+                "requests": 2,
+            },
+        ]
+    )
+    script = """
+    setTimeout(function () {
+      function legend() {
+        return [].map.call(document.querySelectorAll('#chart-legend .item'), function (e) { return e.textContent; });
+      }
+      var out = { thisMonth: legend() };
+      document.querySelector('#range-presets [data-p="all"]').click();
+      out.all = legend();
+      var pre = document.createElement('pre'); pre.id = 'slot-out'; pre.textContent = JSON.stringify(out);
+      document.body.appendChild(pre);
+    }, 0);
+    """
+    dom = render_dom(chrome, tmp_path, clean_env, data, script)
+    out = json.loads(element_text(dom, r'<pre id="slot-out">(.*?)</pre>'))
+    assert "claude-sonnet-5-6" in out["thisMonth"], out
+    assert "claude-opus-5-6" in out["thisMonth"], out
+    assert not any(item.startswith("Other") for item in out["thisMonth"]), out
+    assert any(item.startswith("Other") for item in out["all"]), out

@@ -142,8 +142,8 @@ A stacked bar chart of the selected range, one bar per UTC day.
 
 - **USD / Tokens** switches the unit. Tokens means input plus output.
 - **Chart / Table** switches to a table of the same values, newest day first.
-- Up to 6 models get their own colour: the largest by spend, among models with at least 1% of spend or tokens across all the data. The rest are grouped as **Other**. Hover over "Other" in the legend to see which models it holds.
-- Each model keeps the same colour in every section of the page and in every range.
+- Up to 10 models get their own colour dynamically for the selected date range: when 10 or fewer models are active in the range, every model gets its own named colour; when more than 10 are active, the largest models (at least 1% of spend or tokens in the range) get named colours and the rest are grouped as **Other**. Hover over "Other" in the legend to see which models it holds.
+- Each model keeps the same colour across every section of the page for the selected range.
 - Today's bar is faded because the day is partial.
 - Hover over a day, or focus the chart and use the arrow keys, Home and End, to read each day's values.
 
@@ -157,7 +157,7 @@ When per-user model data (`user_model_daily`) is present:
 - Clicking any user row on the **Users** tab expands their per-model metrics (spend, share of that user's spend, requests, tokens, cache-read share, cost/request).
 - Clicking any model row on the **Models** tab expands which users used that model.
 - **Expand all / Collapse all** toggles every visible row at once.
-- A user's models past their top 5 show as `(other models)`, so the model filter and a model's expanded rows leave out users for whom that model is outside their top 5.
+- A user's models past their top 10 in a month show as `(other models)`, so the model filter and a model's expanded rows leave out users for whom that model is outside their top 10 for that month.
 - A user's failed requests (no tokens or cost) are counted in the `(no tokens or cost)` row, not under their models, so a user's model rows can add up to fewer requests than the user row.
 
 | Column | Meaning |
